@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional
 
 import requests
 
+from .. import updates
 from ..config import Config
 from .base import FrameError
 from .cozyla_adb import CozylaAdbFrame
@@ -73,23 +74,32 @@ def kiosk_apk(cfg: Config) -> Path:
     return path
 
 
+def agent_release(cfg: Config) -> dict[str, str]:
+    """The agent release kiosk frames run: an approved one newer than the pin, else the pin."""
+    approved = updates.load(cfg).get("approved")
+    if approved and updates.v(approved["version"]) > updates.v(AGENT_VERSION):
+        return approved
+    return {"version": AGENT_VERSION, "sha256": AGENT_APK_SHA256, "url": AGENT_APK_URL}
+
+
 def agent_apk(cfg: Config) -> Path:
-    """The agent APK: AGENT_APK if set (a local build), else the pinned release."""
+    """The agent APK: AGENT_APK if set (a local build), else the release frames run."""
     local = os.environ.get("AGENT_APK")
     if local:
         if not Path(local).is_file():
             raise FrameError(f"AGENT_APK is set to {local}, which isn't a file")
         return Path(local)
-    if not AGENT_APK_URL:
+    release = agent_release(cfg)
+    if not release["url"]:
         raise FrameError("no reframe agent release is pinned yet; build one with agent/build.sh and set AGENT_APK to it")
-    path = cfg.data_dir / "cache" / f"reframe-agent-{AGENT_VERSION}.apk"
-    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == AGENT_APK_SHA256:
+    path = cfg.data_dir / "cache" / f"reframe-agent-{release['version']}.apk"
+    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == release["sha256"]:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
-    resp = requests.get(AGENT_APK_URL, timeout=120, headers={"User-Agent": "reframe"})
+    resp = requests.get(release["url"], timeout=120, headers={"User-Agent": "reframe"})
     resp.raise_for_status()
     digest = hashlib.sha256(resp.content).hexdigest()
-    if digest != AGENT_APK_SHA256:
+    if digest != release["sha256"]:
         raise FrameError(f"reframe agent download doesn't match the expected checksum ({digest}); not installing it")
     path.write_bytes(resp.content)
     return path
@@ -295,7 +305,8 @@ def provision(
         current = k.read_file(KIOSK_PREFS) if k.exists(KIOSK_PREFS) else None
         k.write_app_file(KIOSK_PREFS, set_prefs(current, kiosk_settings(start_url, password)), KIOSK_PKG)
 
-        if k.version(AGENT_PKG) != AGENT_VERSION:
+        agent_version = agent_release(cfg)["version"]
+        if k.version(AGENT_PKG) != agent_version:
             progress("Installing the reframe agent", 70)
             k.adb.run("install", "-r", str(agent_apk(cfg)), timeout=300)
         progress("Starting the reframe agent", 73)
@@ -323,7 +334,7 @@ def provision(
             "password": password,
             "app": KIOSK_NAME,
             "app_version": KIOSK_VERSION,
-            "agent_version": AGENT_VERSION,
+            "agent_version": agent_version,
             "start_url": start_url,
             "provisioned_at": int(time.time()),
         }

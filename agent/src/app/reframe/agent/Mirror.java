@@ -77,7 +77,8 @@ final class Mirror implements Runnable {
         for (int i = 0; i < items.length(); i++) {
             if (new File(media, items.getJSONObject(i).getString("name")).exists()) here.put(items.get(i));
         }
-        return new JSONObject().put("display", s.get("display")).put("items", here).put("agent", true).put("page_version", s.opt("page_version"));
+        return new JSONObject().put("display", s.get("display")).put("items", here).put("agent", true).put("page_version", s.opt("page_version"))
+                .put("update", s.opt("update"));
     }
 
     /** One of the playlist's files, or null. */

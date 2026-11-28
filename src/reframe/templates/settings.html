@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import group, row, section, buttons, button, text_row, select_row, number_row, settings_groups %}
+{% from "_ui.html" import group, row, section, buttons, button, text_row, select_row, number_row, settings_groups, toggle %}
 {% block heading %}Settings{% endblock %}
 {% block content %}
 {% set here = url_for('settings') %}
@@ -7,6 +7,13 @@
   <form method="post" action="{{ here }}" data-auto>{{ select_row("Photo source", "source", source_kinds, cfg.source) }}</form>
   <form method="post" action="{{ here }}">{{ text_row("Address frames use to reach this server", "public_url", cfg.public_url, "url", "http://192.168.1.10:1992", "Save",
     "Written into kiosk frames as their slideshow link. Blank uses the address this page was opened with, unless that's localhost.") }}</form>
+{% endcall %}
+
+{% set last = ("Last checked " ~ duration(now - checked.checked_at) ~ " ago" ~ (", failed: " ~ checked.error if checked.error else "")) if checked.checked_at else "Not checked yet" %}
+{% call group("Updates", footer="Only asks GitHub for the list of reframe releases; nothing about you or your frames is sent.") %}
+  {{ toggle(here, "Check for updates", "check_updates", cfg.check_updates == "yes", subtitle="Once a day. " ~ last) }}
+  {{ toggle(here, "Update kiosk frames automatically", "auto_update_agent", cfg.auto_update_agent == "yes",
+            subtitle="Installs new agent releases that work with this server version. Needs Check for updates.") }}
 {% endcall %}
 
 {% if cfg.source == "google_ambient" %}

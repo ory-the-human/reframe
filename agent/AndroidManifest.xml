@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <application android:label="reframe agent" android:allowBackup="false">
+        <!-- The oldest reframe server this agent works with; the release notes carry it. -->
+        <meta-data android:name="reframe.min_server" android:value="0.1.5" />
         <service android:name="app.reframe.agent.AgentService" android:exported="false" />
         <activity android:name="app.reframe.agent.StartActivity" android:exported="false"
             android:theme="@android:style/Theme.NoDisplay" android:excludeFromRecents="true"

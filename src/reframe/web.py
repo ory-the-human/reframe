@@ -27,7 +27,7 @@ from flask import Flask, Response, abort, flash, g, redirect, render_template, r
 from markupsafe import Markup
 from PIL import Image, ImageOps
 
-from . import agent, config, frames, snapshots, sources, sync
+from . import agent, config, frames, snapshots, sources, sync, updates
 from .frames import kiosk, registry
 from .frames import web as web_frame
 from .sources import local, share_link
@@ -171,24 +171,36 @@ def index():
         account=_account(cfg),
         sync_running=_sync_lock.locked(),
         sync_choices=config.SYNC_CHOICES,
+        updates=updates.status(cfg),
         now=time.time(),
     )
+
+
+@app.post("/updates/agent")
+def update_agent():
+    ver = updates.approve(config.load())
+    if ver:
+        flash(f"Kiosk frames will update to agent {ver} within a few minutes.")
+    return redirect(url_for("index"))
 
 
 @app.route("/settings", methods=["GET", "POST"])
 def settings():
     cfg = config.load()
     if request.method == "POST":
-        updates = {k: request.form[k].strip() for k in ("source", "client_id", "device_name", "public_url", "sync_minutes") if k in request.form}
+        changes = {k: request.form.getlist(k)[-1].strip() for k in ("source", "client_id", "device_name", "public_url", "sync_minutes",
+                                                                      "check_updates", "auto_update_agent") if k in request.form}
         try:
-            updates.update(_settings_from_form())
+            changes.update(_settings_from_form())
         except frames.FrameError as e:
             flash(str(e), "error")
             return redirect(request.referrer or url_for("settings"))
         # The secret is write-only: blank means keep the current one.
         if request.form.get("client_secret", "").strip():
-            updates["client_secret"] = request.form["client_secret"].strip()
-        config.save_settings(updates)
+            changes["client_secret"] = request.form["client_secret"].strip()
+        config.save_settings(changes)
+        if changes.get("auto_update_agent") == "yes":
+            updates.approve(config.load())
         return redirect(request.referrer or url_for("settings"))
     return render_template(
         "settings.html",
@@ -199,6 +211,8 @@ def settings():
         login=_login,
         listing=_last_listing,
         latest_diff=snapshots.diff_latest(cfg),
+        checked=updates.status(cfg),
+        now=time.time(),
     )
 
 
@@ -342,6 +356,10 @@ def _tick() -> None:
 def _sync_loop() -> None:
     time.sleep(30)
     while True:
+        try:
+            updates.tick(config.load())
+        except Exception as e:
+            print(f"update check: {type(e).__name__}: {e}")
         try:
             _tick()
         except Exception as e:
@@ -848,7 +866,12 @@ def slideshow_playlist(key: str):
 def _playlist(cfg: config.Config, frame: registry.FrameConfig) -> dict[str, Any]:
     media = web_frame.list_media(registry.web_media_dir(cfg.data_dir, frame.id))
     taken = sync.taken(cfg, frame.id)
-    return {"display": frames.display_for(cfg, frame), "page_version": PAGE_VERSION, "items": [{**m, "taken": taken.get(m["name"])} for m in media]}
+    playlist = {"display": frames.display_for(cfg, frame), "page_version": PAGE_VERSION, "items": [{**m, "taken": taken.get(m["name"])} for m in media]}
+    if frame.is_kiosk and updates.hint(cfg):
+        # The kiosk may play the agent's local copy, so give the server's address as frames see it.
+        url = urlparse(frame.kiosk.get("start_url") or cfg.public_url)
+        playlist["update"] = f"{url.scheme}://{url.netloc}"
+    return playlist
 
 
 @app.get("/show/<key>/media/<name>")

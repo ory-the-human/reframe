@@ -1,9 +1,29 @@
 {% extends "base.html" %}
-{% from "_ui.html" import group, row, thumb, buttons, button, dialog, text_row, select_row %}
+{% from "_ui.html" import group, row, thumb, buttons, button, dialog, text_row, select_row, toggle %}
 {% block heading %}General{% endblock %}
 {% block content %}
 {% if cfg.source == "google_ambient" and not (account and account.signed_in) %}
 {% call group() %}{{ row("Google Photos isn't connected", "Sign in on the Settings page to sync its albums", href=url_for('settings'), value="Not connected", tone="warn") }}{% endcall %}
+{% endif %}
+
+{% set u = updates %}
+{% if u.server or u.agent %}
+{% call group("Updates") %}
+  {% if u.server %}
+  {% call row("reframe " ~ u.server.version ~ " is available", "You have " ~ u.running ~ ". Docker Compose: change the image tag, then pull. NixOS: change version in reframe.nix and rebuild.") %}
+    {% if u.server.url %}{{ button("Release notes", href=u.server.url) }}{% endif %}
+  {% endcall %}
+  {% endif %}
+  {% if u.agent and u.agent.compatible %}
+  {% call row("Agent " ~ u.agent.version ~ " is available", "Kiosk frames download it from this server and install it themselves") %}
+    {{ button("Update kiosk frames", action=url_for('update_agent'), style="primary", confirm="Update the agent on all kiosk frames to " ~ u.agent.version ~ "?") }}
+  {% endcall %}
+  {{ toggle(url_for('settings'), "Update kiosk frames automatically", "auto_update_agent", cfg.auto_update_agent == "yes",
+            subtitle="Installs agent releases that work with this server without asking, starting with this one") }}
+  {% elif u.agent %}
+  {{ row("Agent " ~ u.agent.version ~ " is available", value="Needs reframe ≥ " ~ u.agent.min_server if u.agent.min_server else "Needs a newer reframe", tone="warn") }}
+  {% endif %}
+{% endcall %}
 {% endif %}
 
 {% call group("Frames") %}

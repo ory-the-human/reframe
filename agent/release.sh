@@ -14,4 +14,7 @@ SHA=$(shasum -a 256 "$APK" | cut -d' ' -f1)
 URL=https://github.com/ory-the-human/reframe/releases/download/agent-v$VERSION/reframe-agent-$VERSION.apk
 perl -pi -e "s|^AGENT_VERSION = .*|AGENT_VERSION = \"$VERSION\"|; s|^AGENT_APK_URL = .*|AGENT_APK_URL = \"$URL\"|; s|^AGENT_APK_SHA256 = .*|AGENT_APK_SHA256 = \"$SHA\"|" ../src/reframe/frames/kiosk.py
 echo "Pinned $VERSION in kiosk.py; publish $(pwd)/$APK as release agent-v$VERSION"
-echo "sha256 $SHA"
+MIN=$(sed -n 's/.*reframe.min_server" android:value="\([^"]*\)".*/\1/p' AndroidManifest.xml)
+echo "Release notes:"
+echo "sha256: $SHA"
+echo "min_server: $MIN"
