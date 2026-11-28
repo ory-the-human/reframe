@@ -76,6 +76,29 @@ class WebTest(unittest.TestCase):
         for rel in ("web_secret", f"albums/{self.a['id']}/../../web_secret"):
             self.assertEqual(self.client.get(f"/thumb/{rel}").status_code, 404, rel)
 
+    def test_album_sync_and_automatic_syncs_after_album_changes(self):
+        frame = registry.add(self.cfg, "f", "web", albums=[self.a])
+        with mock.patch.object(web.threading, "Thread") as thread:
+            r = self.client.post(f"/albums/{self.b['id']}/sync")
+        self.assertEqual(r.headers["Location"], f"/albums/{self.b['id']}")
+        self.assertEqual(thread.call_args.kwargs["args"], ("album", self.b["id"]))
+        web._pending.clear()
+        self.toggle(frame, self.b, True)
+        self.assertEqual(list(web._pending), [self.b["id"]])
+        web._pending[self.b["id"]] = 0
+        web._last_sync = 1e12  # no full sync due
+        with mock.patch.object(web, "_run_sync", return_value=False) as run:
+            config.save_settings({"sync_minutes": "0"})
+            web._tick()
+            run.assert_not_called()  # automatic sync off
+            config.save_settings({"sync_minutes": "60"})
+            web._tick()
+            run.assert_called_once_with("album changed", self.b["id"])
+            self.assertIn(self.b["id"], web._pending)  # busy: kept for the next tick
+            run.return_value = True
+            web._tick()
+        self.assertEqual(web._pending, {})
+
     def test_pages_render(self):
         frame = registry.add(self.cfg, "f", "web", albums=[self.a])
         adb = registry.add(self.cfg, "g", "cozyla_adb", address="x:5555")

@@ -327,8 +327,13 @@ def cmd_albums(cfg: config.Config, args: argparse.Namespace) -> None:
 
 
 def cmd_sync(cfg: config.Config, args: argparse.Namespace) -> None:
+    album = None
+    if args.album:
+        album = next((a.id for a in get_source(cfg).albums() if args.album in (a.id, a.name)), None)
+        if not album:
+            sys.exit(f"No album matches {args.album!r}.")
     try:
-        summary = sync.run(cfg, dry_run=args.dry_run, log=print)
+        summary = sync.run(cfg, dry_run=args.dry_run, log=print, album=album)
     except sync.SyncBusy as e:
         sys.exit(f"error: {e}")
     if summary["error"]:
@@ -517,6 +522,7 @@ def main() -> None:
 
     p = sub.add_parser("sync", help="sync the albums to the frames now")
     p.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
+    p.add_argument("--album", help="sync only this album (id or name) to the frames that show it")
     p.set_defaults(func=cmd_sync)
 
     p = sub.add_parser("frame-check", help="connect to frames and print their details")

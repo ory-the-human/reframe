@@ -50,6 +50,16 @@
   {% endfor %}
 {% endcall %}
 
+{% if album.frames %}
+{% call group("Sync", footer="Syncs only this album, to the frames that show it.") %}
+  {% set last = "Syncing now" if sync_running else (duration(now - run.finished) ~ " ago" if run else "Never") %}
+  {% call row("Last sync", run and run.error and "Sync failed: " ~ run.error, value=last, tone="error" if run and run.error else none) %}
+    {% if not sync_running %}{{ button("Sync now", action=url_for('album_sync', album_id=album.id)) }}{% endif %}
+  {% endcall %}
+{% endcall %}
+{% if sync_running %}<script>setTimeout(function () { location.reload(); }, 5000);</script>{% endif %}
+{% endif %}
+
 {% if editable %}
 {% call buttons() %}
   {{ button("Remove album…", action=url_for('album_remove', album_id=album.id), style="danger",

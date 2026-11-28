@@ -104,8 +104,9 @@ def file_name(item: MediaItem) -> str:
     return stem + (".mp4" if item.is_video else ".jpg")
 
 
-def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log: Log = lambda s: None) -> dict[str, Any]:
-    """Sync every frame once; returns the run's summary (also saved for the dashboard)."""
+def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log: Log = lambda s: None,
+        album: Optional[str] = None) -> dict[str, Any]:
+    """Sync every frame once, or only `album` on the frames that show it; returns the run's summary."""
     with _exclusive(cfg):
         db = _db(cfg)
         started = time.time()
@@ -114,7 +115,7 @@ def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log
             run_id = db.execute("INSERT INTO runs (started) VALUES (?)", (started,)).lastrowid
             db.commit()
         try:
-            results, error = _sync(cfg, db, source or get_source(cfg), dry_run, log), ""
+            results, error = _sync(cfg, db, source or get_source(cfg), dry_run, log, album), ""
         except Exception as e:
             db.rollback()
             results, error = [], str(e)
@@ -125,6 +126,7 @@ def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log
             "started": started,
             "finished": time.time(),
             "dry_run": dry_run,
+            "album": album,
             "error": error,
             "frames": [
                 {"frame": r.frame, "error": r.error, "albums": [a.__dict__ for a in r.albums]} for r in results
@@ -138,10 +140,12 @@ def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log
         return summary
 
 
-def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, log: Log) -> list[FrameResult]:
+def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, log: Log, only: Optional[str] = None) -> list[FrameResult]:
     frames = frames_mod.load_all(cfg)
     # If this fails the run stops: without the album list nothing can be judged removed.
     albums = {a.id: a for a in source.albums()}
+    if only and only not in albums:
+        raise ValueError(f"no album {only}")
 
     # Rows of frames that no longer exist.
     known = {f.id for f in frames}
@@ -150,7 +154,7 @@ def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, lo
             db.execute("DELETE FROM items WHERE frame_id = ?", (frame_id,))
 
     listings: dict[str, Optional[Listing]] = {}
-    for album_id in sorted({a for f in frames for a in albums if f.shows(a)}):
+    for album_id in sorted({a for f in frames for a in albums if f.shows(a) and only in (None, a)}):
         try:
             listings[album_id] = source.list_album(albums[album_id])
             log(f"{albums[album_id].name}: {len(listings[album_id].items)} items"
@@ -161,10 +165,12 @@ def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, lo
 
     results = []
     for frame in frames:
+        if only and not frame.shows(only):
+            continue
         adapter = frames_mod.build(cfg, frame)
         result = FrameResult(frame.name)
         try:
-            _sync_frame(db, source, frame, adapter, albums, listings, result, dry_run, frames_mod.converts_videos(cfg, frame), log)
+            _sync_frame(db, source, frame, adapter, albums, listings, result, dry_run, frames_mod.converts_videos(cfg, frame), log, only)
         except FrameError as e:
             # Typically unreachable: try again next run, with the state as far as it got.
             result.error = str(e)
@@ -179,7 +185,7 @@ def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, lo
 
 
 def _sync_frame(db, source, frame: FrameConfig, adapter, albums: dict[str, Album], listings, result: FrameResult,
-                dry_run: bool, convert: bool, log: Log) -> None:
+                dry_run: bool, convert: bool, log: Log, only: Optional[str] = None) -> None:
     now = time.time()
     rows = db.execute("SELECT * FROM items WHERE frame_id = ?", (frame.id,)).fetchall()
     paths = {r["media_id"]: r["frame_path"] for r in rows}  # files already on this frame
@@ -198,7 +204,8 @@ def _sync_frame(db, source, frame: FrameConfig, adapter, albums: dict[str, Album
                 adapter.remove(path)
 
     # Albums this frame no longer shows (or that were removed from the source).
-    for album_id in sorted({r["album_id"] for r in rows} - {a for a in albums if frame.shows(a)}):
+    # An album sync leaves the frame's other albums alone.
+    for album_id in [] if only else sorted({r["album_id"] for r in rows} - {a for a in albums if frame.shows(a)}):
         gone = [r for r in rows if r["album_id"] == album_id]
         for r in gone:
             drop(album_id, r["media_id"], r["frame_path"])
@@ -206,7 +213,7 @@ def _sync_frame(db, source, frame: FrameConfig, adapter, albums: dict[str, Album
         result.albums.append(AlbumResult(album=name, removed=len(gone), note="no longer shown"))
         log(f"{frame.name}: removed {len(gone)} photos of an album it no longer shows")
 
-    for album_id in sorted(a for a in albums if frame.shows(a)):
+    for album_id in sorted(a for a in albums if frame.shows(a) and only in (None, a)):
         album = albums[album_id]
         res = AlbumResult(album=album.name)
         result.albums.append(res)
@@ -274,14 +281,14 @@ def _copy(source: Source, adapter, item: MediaItem, dry_run: bool, convert: bool
         return adapter.put(local, name)
 
 
-def last_run(cfg: Config) -> Optional[dict[str, Any]]:
-    """The latest finished run's summary, for the dashboard."""
+def last_run(cfg: Config, album: Optional[str] = None) -> Optional[dict[str, Any]]:
+    """The latest finished full run's summary, or with `album` the latest run that synced it."""
     if not (cfg.data_dir / "state.sqlite").exists():
         return None
     db = _db(cfg)
     try:
-        row = db.execute("SELECT summary FROM runs WHERE summary IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
-        return json.loads(row["summary"]) if row else None
+        rows = db.execute("SELECT summary FROM runs WHERE summary IS NOT NULL ORDER BY id DESC")
+        return next((s for s in (json.loads(r["summary"]) for r in rows) if s.get("album") in (None, album)), None)
     finally:
         db.close()
 

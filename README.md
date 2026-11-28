@@ -135,7 +135,10 @@ on its own page.
 reframe checks for new photos every hour. Change this with "Check for new
 photos" on the General page, or press **Sync now**. The General page shows when
 the last sync ran and any problems, and each frame's page shows what it added
-and removed per album.
+and removed per album. An album's page has its own **Sync now** that syncs just
+that album to the frames showing it; while automatic checks are on, an album is
+also synced by itself a minute or two after it's added, turned on for a frame,
+or has photos uploaded or deleted.
 
 To be safe, a photo that leaves an album is only removed from the frames after
 two complete checks in a row are missing it.
