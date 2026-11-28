@@ -81,10 +81,10 @@
 </form>
 {%- endmacro %}
 
-{% macro select_row(title, name, options, value, subtitle=None) -%}
+{% macro select_row(title, name, options, value, subtitle=None, disabled=()) -%}
 {% call row(title, subtitle, tag="label") %}<select name="{{ name }}">
   {%- if value not in options %}<option selected>{{ value }}</option>{% endif %}
-  {%- for k, text in options.items() %}<option value="{{ k }}"{{ " selected" if k == value }}>{{ text }}</option>{% endfor -%}
+  {%- for k, text in options.items() %}<option value="{{ k }}"{{ " selected" if k == value }}{{ " disabled" if k in disabled }}>{{ text }}</option>{% endfor -%}
 </select>{% endcall %}
 {%- endmacro %}
 

@@ -305,28 +305,37 @@ def cmd_frame_check(cfg: config.Config, args: argparse.Namespace) -> None:
             print(f"     error: {e}")
 
 
+SERVICE_NAMES = {"share_link": "Google Photos link", "local": "Local album", "google_ambient": "Google Photos"}
+
+
 def cmd_albums(cfg: config.Config, args: argparse.Namespace) -> None:
-    """Shared albums (the share_link source); the list also shows local albums."""
+    """Albums: Google Photos links and local albums."""
     if not args.action:
-        albums = local.saved_albums(cfg) + (share_link.saved_albums(cfg) if cfg.source == "share_link" else [])
+        try:
+            albums = [(a.id, a.name, a.service) for a in get_source(cfg).albums()]
+        except Exception:
+            albums = [(a["id"], a["name"], "local") for a in local.saved_albums(cfg)] + [(a["id"], a["name"], "share_link") for a in share_link.saved_albums(cfg)]
         if not albums:
-            print("No albums yet; add one with `reframe albums add SHARE_LINK` or in Settings → Albums.")
-        for a in albums:
-            print(f"{a['id']}  {a['name']}")
+            print("No albums yet; link one with `reframe albums add SHARE_LINK` or add a local one with `reframe albums new NAME`.")
+        for album_id, name, service in albums:
+            print(f"{album_id}  {name}  ({SERVICE_NAMES.get(service, service)})")
         return
-    if cfg.source != "share_link":
-        sys.exit("Albums here are for the share_link source; this server uses " + cfg.source + ".")
+    # Local if the id or name is a local album's, else a Google Photos link.
+    mod = local if args.action == "new" or any(getattr(args, "album", None) in (a["id"], a["name"]) for a in local.saved_albums(cfg)) else share_link
     try:
         if args.action == "add":
             a = share_link.add(cfg, args.url, args.name or "")
-            print(f"Added {a['name']} ({a['id']}). Frames that show every album get it at the next sync.")
+            print(f"Linked {a['name']} ({a['id']}). Frames that show every album get it at the next sync.")
+        elif args.action == "new":
+            a = local.add(cfg, args.name)
+            print(f"Added {a['name']} ({a['id']}). Put its photos in {local.album_dir(cfg, a['id'])} or upload them in the web UI.")
         elif args.action == "remove":
-            a = share_link.remove(cfg, args.album)
+            a = mod.remove(cfg, args.album)
             print(f"Removed {a['name']}. The next sync takes its photos off the frames.")
         elif args.action == "rename":
-            share_link.rename(cfg, args.album, args.name)
+            mod.rename(cfg, args.album, args.name)
             print(f"Renamed {args.album} to {args.name.strip()}.")
-    except (share_link.ShareLinkError, requests.RequestException) as e:
+    except (share_link.ShareLinkError, local.LocalAlbumError, requests.RequestException) as e:
         sys.exit(f"error: {e}")
 
 
@@ -514,11 +523,13 @@ def main() -> None:
     p.add_argument("--new-key", action="store_true", help="replace the key (the old one stops working)")
     p.set_defaults(func=cmd_agent)
 
-    p = sub.add_parser("albums", help="shared albums: list, add a share link, rename or remove")
+    p = sub.add_parser("albums", help="albums: list, link a Google Photos album, add a local one, rename or remove")
     asub = p.add_subparsers(dest="action")
-    ap = asub.add_parser("add", help="add a shared album by its share link")
+    ap = asub.add_parser("add", help="link a Google Photos album by its share link")
     ap.add_argument("url", help="the album's share link, https://photos.app.goo.gl/…")
     ap.add_argument("--name", help="name to show (default: the album's title)")
+    ap = asub.add_parser("new", help="add a local album, kept on this server")
+    ap.add_argument("name")
     ap = asub.add_parser("rename", help="change the name reframe shows")
     ap.add_argument("album", help="album id or name")
     ap.add_argument("name")

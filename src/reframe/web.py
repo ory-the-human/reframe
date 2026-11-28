@@ -171,6 +171,7 @@ def index():
         account=_account(cfg),
         sync_running=_sync_lock.locked(),
         sync_choices=config.SYNC_CHOICES,
+        link_services=LINK_SERVICES,
         updates=updates.status(cfg),
         now=time.time(),
     )
@@ -218,13 +219,16 @@ def settings():
 
 @app.post("/albums/add")
 def album_add():
+    if request.form.get("service", "share_link") != "share_link":
+        flash("That service isn't available yet.", "error")
+        return redirect(url_for("index"))
     try:
         a = share_link.add(config.load(), request.form.get("url", ""), request.form.get("name", ""))
     except (share_link.ShareLinkError, requests.RequestException) as e:
-        flash(f"Couldn't add the album: {e}", "error")
+        flash(f"Couldn't link the album: {e}", "error")
         return redirect(url_for("index"))
     _schedule(a["id"])
-    flash(f"Added {a['name']}. Frames that show every album get it {_soon()}.", "ok")
+    flash(f"Linked {a['name']}. Frames that show every album get it {_soon()}.", "ok")
     return redirect(url_for("album_page", album_id=a["id"]))
 
 
@@ -555,18 +559,23 @@ def _album_choices(cfg: config.Config, frame: Optional[registry.FrameConfig]) ->
 
 def _all_albums(cfg: config.Config) -> tuple[list[dict[str, str]], Optional[str]]:
     """Every album frames can show, plus an error; only the local ones if the source can't be asked."""
-    albums, error = _album_choices(cfg, None)
-    return (local.saved_albums(cfg) if error else albums), error
+    try:
+        return [{"id": a.id, "name": a.name, "service": a.service} for a in sources.get_source(cfg).albums()], None
+    except Exception as e:
+        return [{**a, "service": "local"} for a in local.saved_albums(cfg)], str(e)
 
 
-ALBUM_KINDS = {"local": "Uploaded to this server", "share_link": "Shared Google Photos album", "google_ambient": "Google Photos album"}
+ALBUM_KINDS = {"local": "Local album", "share_link": "Google Photos album (link)", "google_ambient": "Google Photos album"}
+# Offered by Link external album; the disabled ones are shown as coming later.
+LINK_SERVICES = {"share_link": "Google Photos link", "google_signin": "Sign in to Google Photos (coming later)",
+                 "immich": "Immich (coming later)"}
 
 
 def _album_views(cfg: config.Config, albums: list[dict[str, str]], all_frames: list[registry.FrameConfig]) -> list[dict[str, Any]]:
     counts, synced = sync.album_counts(cfg), sync.album_files(cfg)
     views = []
     for a in albums:
-        kind = "local" if a["id"].startswith(local.PREFIX) else cfg.source
+        kind = a["service"]
         photos = [p for p, _ in local.files(cfg, a["id"])] if kind == "local" else synced.get(a["id"], [])
         views.append({**a, "kind": kind, "kind_label": ALBUM_KINDS[kind], "photos": photos,
                       "count": len(photos) if kind == "local" else counts.get(a["id"]),

@@ -9,6 +9,7 @@ from typing import Any, Optional, Protocol
 class Album:
     id: str
     name: str
+    service: str = ""  # the key in CombinedSource that lists and fetches it
 
 
 @dataclass(frozen=True)

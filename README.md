@@ -77,14 +77,15 @@ Keep the web UI on your home network. Don't expose port 1992 to the internet.
 
 On the **General** page:
 
-- **Add shared album…** adds a Google Photos shared album. To get its link,
-  open the album in Google Photos and choose **Share → Create link**. Anyone
-  with the link can see the album, so treat it like a password. Turning off link
-  sharing in Google Photos revokes it.
-- **New album…** creates a local album on the server. Open it and use
+- **Link external album…** asks for the service first. Today that's
+  **Google Photos link**: paste an album's share link. To get it, open the album
+  in Google Photos and choose **Share → Create link**. Anyone with the link can
+  see the album, so treat it like a password. Turning off link sharing in Google
+  Photos revokes it. Signing in to Google Photos and Immich are coming later.
+- **Add local album…** creates an album kept on this server. Open it and use
   **Add photos…** to upload photos and videos, also from your phone's browser.
 
-Each album's page lets you rename or remove it and choose which frames show it.
+Linked and local albums can be mixed on any frame. Each album's page lets you rename or remove it and choose which frames show it.
 
 ## Add frames
 
@@ -182,6 +183,7 @@ on NixOS:
 ```sh
 reframe albums                          # list albums
 reframe albums add https://photos.app.goo.gl/… --name "Holidays"
+reframe albums new "Uploads"            # a local album
 reframe frames                          # list frames
 reframe frames add "Kitchen" --type web
 reframe frames add "Hall" --type cozyla_adb --address 192.168.1.50 --kiosk
@@ -192,7 +194,7 @@ reframe --help                          # all commands
 
 ### Google Photos Ambient source
 
-Instead of shared albums, reframe can read albums through Google's
+Next to linked and local albums, reframe can read albums through Google's
 [Photos Ambient API](https://developers.google.com/photos/ambient/guides/about).
 This only works for a Google Cloud project accepted into the
 [Google Photos partner program](https://developers.google.com/photos/partner-program/overview).
@@ -204,8 +206,9 @@ Otherwise signing in fails with 403 `PERMISSION_DENIED`.
    `https://www.googleapis.com/auth/photosambient.mediaitems`, and add your
    Google account as a test user.
 3. Create an OAuth client ID of type **TVs and Limited Input devices**.
-4. In reframe's **Settings**, set "Photo source" to "Google Photos (Ambient API)", enter
-   the client ID and secret, and press **Connect Google Photos**. Sign in with
+4. Set `SOURCE=google_ambient` (in the environment, or
+   `reframe settings set source google_ambient`); Settings shows the Google Photos
+   options only then. In reframe's **Settings**, enter the client ID and secret, and press **Connect Google Photos**. Sign in with
    the code or QR code, then pick the albums.
 
 While the OAuth app is in testing, Google's sign-in expires after 7 days.
