@@ -31,6 +31,7 @@
     .icon { width: 22px; height: 22px; border-radius: 6px; background: #5c6475; display: grid; place-items: center; flex: none; font-size: 16px; color: #fff; }
     .icon svg { width: 12px; height: 12px; fill: #fff; }
     aside .bottom { margin-top: auto; padding-top: 14px; }
+    button.item { width: 100%; font: inherit; font-size: 14px; background: none; border: 0; cursor: pointer; text-align: left; }
 
     main { flex: 1; min-width: 0; padding: 22px 40px 64px; }
     main > h1 { font-size: 20px; font-weight: 600; margin: 0 0 22px; }
@@ -38,6 +39,12 @@
     h2.section { font-size: 17px; font-weight: 600; margin: 34px 4px 4px; }
     .foot { color: var(--muted); font-size: 13px; margin: 8px 4px 0; }
     .foot.intro { margin: 0 4px 14px; }
+    .login { display: grid; place-items: center; min-height: 100vh; }
+    .login form { width: min(380px, 100%); background: var(--group); border-radius: 12px; padding: 20px; }
+    .login .app { justify-content: center; }
+    .login .group { background: var(--win); }
+    .login .row input[type=password] { width: 200px; }
+    .login .buttons { margin: 16px 0 0; }
 
     .group-wrap { margin-bottom: 22px; }
     .group-wrap h2 { font-size: 14px; font-weight: 600; margin: 0 4px 8px; }
@@ -150,6 +157,7 @@
 </head>
 <body>
 {% from "_ui.html" import thumb, dot %}
+{% if nav %}
 <aside>
   <a class="app" href="{{ url_for('index') }}"><span class="logo"></span>reframe</a>
   <a class="item{{ ' on' if request.path == '/' }}" href="{{ url_for('index') }}"><span class="icon"><svg viewBox="0 0 13 13"><rect width="5.5" height="5.5" rx="1.2"/><rect x="7.5" width="5.5" height="5.5" rx="1.2"/><rect y="7.5" width="5.5" height="5.5" rx="1.2"/><rect x="7.5" y="7.5" width="5.5" height="5.5" rx="1.2"/></svg></span><span class="name">General</span></a>
@@ -165,11 +173,15 @@
   {% endfor %}
   <div class="bottom">
     <a class="item{{ ' on' if request.path == url_for('settings') }}" href="{{ url_for('settings') }}"><span class="icon">⚙</span><span class="name">Settings</span></a>
+    {% if logout %}<form method="post" action="{{ url_for('logout') }}"><button class="item"><span class="icon">⎋</span><span class="name">Log out</span></button></form>{% endif %}
   </div>
 </aside>
-<main>
+{% endif %}
+<main{% block main_class %}{% endblock %}>
+  {% block main %}
   <h1>{{ self.heading() }}</h1>
   <div class="content">{% block content %}{% endblock %}</div>
+  {% endblock %}
 </main>
 <div class="flashes">
   {% for category, message in get_flashed_messages(with_categories=true) %}<div class="flash {{ category }}" role="status">{{ message }}</div>{% endfor %}

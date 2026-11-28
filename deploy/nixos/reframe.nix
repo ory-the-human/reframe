@@ -1,6 +1,14 @@
-# reframe on NixOS: add this file to `imports` in configuration.nix, put the
-# settings from .env.example in /var/lib/reframe/reframe.env, and nixos-rebuild switch.
-# To update, change `version` to a newer release and rebuild.
+# reframe on NixOS.
+#
+# 1. Add this file to `imports` in configuration.nix.
+# 2. Set the web UI password, the only setting reframe needs (it's kept out of
+#    this file because the Nix store is world-readable):
+#      sudo mkdir -p /var/lib/reframe
+#      echo 'WEB_PASSWORD=your-password' | sudo tee /var/lib/reframe/reframe.env
+#      sudo chmod 600 /var/lib/reframe/reframe.env
+# 3. sudo nixos-rebuild switch, then open http://<this machine>:1992.
+#
+# Everything else is set in the web UI. To update, change `version` and rebuild.
 { config, pkgs, ... }:
 let
   version = "0.1.3";

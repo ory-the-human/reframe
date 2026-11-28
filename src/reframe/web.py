@@ -1,7 +1,9 @@
 """Web UI for setup, sign-in and the listing test, so the NAS needs no SSH.
 
-Single-user and meant for the LAN. Set WEB_PASSWORD to require HTTP basic auth;
-this UI can read the photos the source is authorized for.
+Single-user and meant for the LAN. Set WEB_PASSWORD to require a password, asked
+on a login page and remembered for 30 days in a session cookie. Scripts can send it
+with HTTP basic auth instead (any username). This UI can read the photos the source
+is authorized for.
 """
 
 import collections
@@ -12,6 +14,7 @@ import os
 import secrets
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from functools import wraps
 from typing import Any, Optional
@@ -20,7 +23,7 @@ from urllib.parse import urlparse
 import qrcode
 import qrcode.image.svg
 import requests
-from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, send_from_directory, url_for
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, send_from_directory, session, url_for
 from markupsafe import Markup
 from PIL import Image, ImageOps
 
@@ -34,6 +37,7 @@ from .sources.google_ambient.login import LoginFlow
 from .store import read_json
 
 app = Flask(__name__)
+app.config.update(SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=timedelta(days=30))
 # Open slideshows reload themselves when this differs from the version they were served.
 PAGE_VERSION = hashlib.sha256((Path(__file__).parent / "templates" / "slideshow.html").read_bytes()).hexdigest()[:12]
 
@@ -53,6 +57,18 @@ def _secret_key() -> bytes:
     return path.read_bytes()
 
 
+def _session_token(password: str) -> str:
+    # Changing the password ends every session.
+    return hmac.new(app.secret_key, password.encode(), hashlib.sha256).hexdigest()
+
+
+def _authorized(password: str) -> bool:
+    auth = request.authorization
+    if auth and auth.type == "basic" and auth.password and hmac.compare_digest(auth.password.encode(), password.encode()):
+        return True
+    return hmac.compare_digest(session.get("auth", ""), _session_token(password))
+
+
 @app.before_request
 def _protect() -> Optional[Response]:
     # Kiosks can't answer a password prompt; slideshow URLs carry their own
@@ -60,10 +76,10 @@ def _protect() -> Optional[Response]:
     if request.path.startswith(("/show/", "/agent/")):
         return None
     password = os.environ.get("WEB_PASSWORD")
-    if password:
-        auth = request.authorization
-        if not (auth and auth.password and hmac.compare_digest(auth.password, password)):
-            return Response("Authentication required", 401, {"WWW-Authenticate": 'Basic realm="reframe"'})
+    if password and request.endpoint not in ("login", "static") and not _authorized(password):
+        if "text/html" in request.headers.get("Accept", ""):
+            return redirect(url_for("login", next=request.full_path.rstrip("?") if request.method == "GET" else None))
+        return Response("Authentication required", 401)
     # Reject cross-site form posts: any page on the internet could otherwise
     # submit to this LAN address from the user's browser.
     if request.method == "POST":
@@ -71,6 +87,28 @@ def _protect() -> Optional[Response]:
         if origin and urlparse(origin).netloc != request.host:
             return Response("Cross-origin request rejected", 403)
     return None
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    password = os.environ.get("WEB_PASSWORD")
+    if not password:
+        return redirect(url_for("index"))
+    if request.method == "POST":
+        if hmac.compare_digest(request.form.get("password", "").encode(), password.encode()):
+            session.permanent = True
+            session["auth"] = _session_token(password)
+            target = request.args.get("next", "")
+            return redirect(target if target.startswith("/") and not target.startswith(("//", "/\\")) else url_for("index"))
+        time.sleep(1)
+        flash("Wrong password", "error")
+    return render_template("login.html")
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
 
 
 def _qr_svg(data: str) -> Markup:
@@ -119,9 +157,9 @@ def _account(cfg: config.Config) -> Optional[dict[str, Any]]:
 
 @app.context_processor
 def _sidebar() -> dict[str, Any]:
-    if request.path.startswith(("/show/", "/agent/")):
+    if request.path.startswith(("/show/", "/agent/", "/login")):
         return {}
-    return {"nav": _views(config.load())}
+    return {"nav": _views(config.load()), "logout": bool(os.environ.get("WEB_PASSWORD"))}
 
 
 @app.get("/")
