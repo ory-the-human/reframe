@@ -54,6 +54,7 @@ from there, without touching Docker or a terminal.
 | Slideshow on HA dashboards and wall tablets | next | The `web` frame's link works in a dashboard iframe card or a kiosk tablet; the add-on can surface it. |
 | **HA as a frame**: `media_player` adapter | idea | A `Frame` that shows photos on any HA `media_player` (Chromecast, smart TVs, Fire TV) through HA's API. Reaches every display HA already knows. |
 | HA as a source: Media Source / local media | idea | Use photos HA can already see (`/media`, Immich via HA) as a source. |
+| Bluetooth proxy on kiosk frames | idea | The agent speaks ESPHome's native API (TCP 6053) and forwards BLE advertisements, so HA sees each frame as a Bluetooth proxy (BTHome sensors, room presence). Advertisements only; no GATT connections. The Cozyla has an RTL8723DS (BT 4.2, BLE) that is on by default, with no hardware scan filters. Unencrypted API first. Next step: a scan-only agent build to measure what it hears. |
 | Automations | idea | Comes free with the entities: pause at night, sync when someone arrives home, a different album per season. |
 
 Suggested order: add-on first (easiest install), then MQTT entities (control from

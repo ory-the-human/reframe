@@ -23,4 +23,4 @@ reframe = "reframe.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-reframe = ["templates/*.html"]
+reframe = ["templates/*.html", "static/*"]
