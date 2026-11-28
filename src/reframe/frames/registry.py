@@ -152,6 +152,7 @@ def add(cfg: Config, name: str, kind: str, **fields: Any) -> FrameConfig:
     frame = FrameConfig(id=_new_id(), name=name, kind=kind, **fields)
     if kind == "web":
         frame.key = secrets.token_urlsafe(18)
+    _default_port(frame)
     validate(frame)
     save_all(cfg, frames + [frame])
     return frame
@@ -161,6 +162,7 @@ def update(cfg: Config, frame: FrameConfig) -> None:
     frames = load_all(cfg)
     if any(f.name.lower() == frame.name.lower() and f.id != frame.id for f in frames):
         raise FrameError(f"a frame named {frame.name!r} already exists")
+    _default_port(frame)
     validate(frame)
     save_all(cfg, [frame if f.id == frame.id else f for f in frames])
 
@@ -173,6 +175,11 @@ def remove(cfg: Config, frame_id: str) -> None:
     # A web frame's photos are only copies for the slideshow.
     shutil.rmtree(web_media_dir(cfg.data_dir, frame_id), ignore_errors=True)
     (cfg.data_dir / "agents" / f"{frame_id}.json").unlink(missing_ok=True)
+
+
+def _default_port(frame: FrameConfig) -> None:
+    if frame.kind == "cozyla_adb" and frame.address and ":" not in frame.address:
+        frame.address += ":5555"
 
 
 def validate(frame: FrameConfig) -> None:
