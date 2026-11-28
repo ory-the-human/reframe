@@ -229,12 +229,33 @@ class SyncTest(unittest.TestCase):
         self.frame("f", albums=[a["id"]])
         photo = local.album_dir(self.cfg, a["id"]) / "p.jpg"
         Image.new("RGB", (40, 30)).save(photo)
-        self.source = CombinedSource(FakeSource(), local.LocalSource(self.cfg))
+        self.source = CombinedSource({"share_link": FakeSource(), "local": local.LocalSource(self.cfg)})
         self.sync()
         self.assertEqual(len(self.files("f")), 1)
         photo.unlink()  # the album's last photo: a directory listing is trusted, so it goes at once
         self.sync()
         self.assertEqual(self.files("f"), [])
+
+    def test_mixed_services_in_one_sync(self):
+        link = FakeSource()
+        link.content = {"g": ["p1", "p2"]}
+        a = local.add(self.cfg, "Uploads")
+        Image.new("RGB", (40, 30)).save(local.album_dir(self.cfg, a["id"]) / "u.jpg")
+        self.frame("f", albums=["g", a["id"]])
+        self.source = CombinedSource({"share_link": link, "local": local.LocalSource(self.cfg)})
+        self.assertEqual({x.id: x.service for x in self.source.albums()}, {"g": "share_link", a["id"]: "local"})
+        self.sync()
+        self.assertEqual(len(self.files("f")), 3)
+        self.assertIn("p1", self.files("f"))  # FakeSource fetched its own items
+
+        # One service's listing fails: its album is left alone, the other still syncs.
+        link.list_album = mock.Mock(side_effect=RuntimeError("Google is down"))
+        Image.new("RGB", (40, 30)).save(local.album_dir(self.cfg, a["id"]) / "v.jpg")
+        for _ in range(3):
+            self.sync()
+        self.assertEqual(len(self.files("f")), 4)
+        db = sync._db(self.cfg)
+        self.assertEqual(tuple(db.execute("SELECT COUNT(*), MAX(missing_runs) FROM items WHERE album_id = 'g'").fetchone()), (2, 0))
 
 
 if __name__ == "__main__":

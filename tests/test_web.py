@@ -127,6 +127,19 @@ class WebTest(unittest.TestCase):
         for path in ("/", "/settings", f"/frames/{frame.id}", f"/frames/{adb.id}", "/frames/new", "/frames/new?kind=cozyla_adb", f"/albums/{self.a['id']}"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
 
+    def test_old_album_data_without_a_service_still_loads(self):
+        from reframe.sources import get_source, share_link
+        share_link._save(self.cfg, [{"id": "AF1Qip", "name": "Trip", "url": "https://photos.app.goo.gl/x", "key": "k"}])
+        self.assertEqual({a.id: a.service for a in get_source(self.cfg).albums()},
+                         {"AF1Qip": "share_link", **{x["id"]: "local" for x in (self.a, self.b, self.c)}})
+        page = self.client.get("/").get_data(as_text=True)
+        for text in ("Google Photos album (link)", "Local album", "Link external album…", "Add local album…",
+                     '<option value="immich" disabled>', '<option value="google_signin" disabled>'):
+            self.assertIn(text, page)
+        self.assertNotIn("Photo source", self.client.get("/settings").get_data(as_text=True))
+        self.assertEqual(self.client.post("/albums/add", data={"service": "immich", "url": "x"}).status_code, 302)
+        self.assertEqual(len(share_link.saved_albums(self.cfg)), 1)
+
 
 class AuthTest(unittest.TestCase):
     PAGE = {"Accept": "text/html"}

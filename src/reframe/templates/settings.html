@@ -4,7 +4,7 @@
 {% block content %}
 {% set here = url_for('settings') %}
 {% call group("Server") %}
-  <form method="post" action="{{ here }}" data-auto>{{ select_row("Photo source", "source", source_kinds, cfg.source) }}</form>
+  {% if cfg.source == "google_ambient" %}<form method="post" action="{{ here }}" data-auto>{{ select_row("Photo source", "source", source_kinds, cfg.source) }}</form>{% endif %}
   <form method="post" action="{{ here }}">{{ text_row("Address frames use to reach this server", "public_url", cfg.public_url, "url", "http://192.168.1.10:1992", "Save",
     "Written into kiosk frames as their slideshow link. Blank uses the address this page was opened with, unless that's localhost.") }}</form>
 {% endcall %}
