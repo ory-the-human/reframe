@@ -17,16 +17,21 @@ try a local build, set `AGENT_APK` to the APK's path.
 
 To release:
 
-1. Bump `versionName` and `versionCode` in `agent/AndroidManifest.xml` and merge.
+1. Bump `versionName` and `versionCode` in `agent/AndroidManifest.xml`, set its
+   `reframe.min_server` meta-data to the oldest server version the release works
+   with, and merge.
 2. Push the tag `agent-v<versionName>` from main. The `Agent release` workflow checks
    the tag matches `versionName`, builds and signs the APK, publishes the GitHub
-   release with `reframe-agent-<version>.apk` and opens the PR "Pin agent release
+   release with `reframe-agent-<version>.apk` (notes: `sha256: …` and
+   `min_server: …`) and opens the PR "Pin agent release
    <version>", which updates the three `AGENT_*` pins in `kiosk.py`.
-3. Review and merge that PR. That is what makes frames update.
+3. Review and merge that PR. That is what makes frames update by default; servers
+   can also take a release before their pin does (see Updates).
 
 Fallback without CI: `agent/release.sh` builds the release and writes the pins into
 `kiosk.py`; upload the APK to a release tagged `agent-v<version>` under the same name,
-then commit `kiosk.py`.
+then commit `kiosk.py`. Put the two lines `release.sh` prints into the release
+notes, or servers won't offer the release (no `min_server`).
 
 Sign every release with the same key (`private/agent.keystore`, git-ignored, or
 `$AGENT_KEYSTORE`): Android only installs an update signed like the installed app.
@@ -189,7 +194,9 @@ From agent 0.4.0, tapping the slideshow shows a gear for 15 s; it opens a panel 
 seconds per photo (− / + in steps of 5, from 5 to 300), videos' sound on or off, the
 volume, and **Wi-Fi**. Anyone at the frame can use it. It closes after 45 s
 without a touch. The gear only shows when the agent serves the page (its playlist has
-`"agent": true`), not in a browser or on older agents.
+`"agent": true`), not in a browser or on older agents. When the playlist has
+`update` (from agent 0.4.2), a down arrow with a red dot shows next to the gear;
+tapping it says to go to the reframe server at that address to update.
 
 - **Applying:** the page posts the change to the agent (`POST /show/<key>/settings`,
   e.g. `{"interval": 20}`). The agent puts it in its copy of the display settings, so
@@ -239,14 +246,40 @@ names the APK frames should run:
 "agent": {"version": "0.3.0", "sha256": "…", "url": "/agent/v1/apk"}
 ```
 
-That's the release pinned in `kiosk.py`, or the `AGENT_APK` build (version
-`"local"`). When its sha256 differs from the agent's own installed APK, the agent
+That's the release pinned in `kiosk.py`, a newer release the owner approved (below),
+or the `AGENT_APK` build (version `"local"`). When its sha256 differs from the agent's own installed APK, the agent
 downloads it from `GET /agent/v1/apk` (same key; the server fetches the pinned
 release once into `/data/cache`), checks the sha256 and installs it as root with
 `pm install -r -d`. Android then restarts the agent. A failed version is tried
 again after an hour at the earliest. Until it works, the report's `update_error`
 (`"Couldn't update to 0.3.0: …"`) is shown on the frame's page. To roll back, pin
 the previous release.
+
+### Newer releases than the pin
+
+Once a day (and 30 s after start) the server reads this repo's GitHub releases
+(`GET /repos/ory-the-human/reframe/releases`, unauthenticated; setting "Check for
+updates", on by default). It sends nothing else. When an `agent-v*` release is newer
+than the release frames run, the General page offers it:
+
+- **Compatible** (its notes' `min_server` is at most the running server's version):
+  "Update kiosk frames" approves it. The server keeps it in `/data/updates.json` and
+  serves it as the config's `agent` instead of the pin, so frames update within a
+  few minutes. A server whose pin is newer serves its pin again.
+- **Incompatible, or no `min_server`:** shown as "Needs reframe ≥ X" (or "a newer
+  reframe") and can't be approved, by hand or automatically.
+- **Update kiosk frames automatically** (off by default, on Settings and next to the
+  button): the daily check approves compatible releases by itself.
+
+The sha256 is the asset's `digest` from the GitHub API, which GitHub computes on
+upload, for the asset `reframe-agent-<v>.apk` under this repo's release
+`agent-v<v>`. The server and the agent both check the download against it. A pin is
+reviewed in a PR; an approved release isn't. Trust then rests on GitHub's digest plus
+Android's rule that an update must be signed with the installed agent's key, so a
+release signed with another key won't install (with auto-update there's no person in
+between). The kiosk slideshow also gets the playlist field `update` (the server's
+address) while the owner has something to do: a newer server release, or a compatible
+agent release waiting for approval. Agents from 0.4.2 pass it on (below).
 
 - 0.2.0 frames can't update themselves: they get the first self-updating version
   through kiosk setup.

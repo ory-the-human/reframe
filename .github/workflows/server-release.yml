@@ -6,7 +6,7 @@ jobs:
   image:
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}
@@ -23,3 +23,8 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             --annotation "index:org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
             -t "$IMAGE:${VERSION#v}" -t "$IMAGE:latest" .
+      - name: Publish release
+        # Servers find new releases through GitHub's releases API.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$VERSION" --title "reframe ${VERSION#v}" --generate-notes

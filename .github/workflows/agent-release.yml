@@ -30,7 +30,9 @@ jobs:
           V=${VERSION#agent-v}
           SHA=$(sha256sum "agent/build/reframe-agent-$V.apk" | cut -d' ' -f1)
           echo "SHA=$SHA" >> "$GITHUB_ENV"
-          gh release create "$VERSION" "agent/build/reframe-agent-$V.apk" --title "Agent $V" --notes "sha256: $SHA"
+          MIN=$(sed -n 's/.*reframe.min_server" android:value="\([^"]*\)".*/\1/p' agent/AndroidManifest.xml)
+          [ -n "$MIN" ] || { echo "reframe.min_server missing from AndroidManifest.xml"; exit 1; }
+          gh release create "$VERSION" "agent/build/reframe-agent-$V.apk" --title "Agent $V" --notes "$(printf 'sha256: %s\nmin_server: %s' "$SHA" "$MIN")"
       - name: Open pin PR
         run: |
           V=${VERSION#agent-v}

@@ -160,6 +160,13 @@ When a new release is out:
   `docker compose pull && docker compose up -d`.
 - **NixOS:** change `version` in `reframe.nix`, then run `sudo nixos-rebuild switch`.
 
+reframe checks GitHub for new releases once a day and shows them on the General
+page; it sends nothing about you or your frames, and Settings can turn it off.
+Kiosk frames update their agent from the server once you approve a new release
+there (it must work with your server's version), or by themselves if you turn on
+"Update kiosk frames automatically". Kiosk frames also show a small arrow next to
+the gear when there's something to update on the server.
+
 Your albums, frames and settings are kept in the data folder (`./data` or
 `/var/lib/reframe`). Back it up and keep it private: it holds your album links
 and the photos in local albums.

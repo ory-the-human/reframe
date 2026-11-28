@@ -121,6 +121,9 @@ SETTINGS = {
     "public_url": ("PUBLIC_URL", ""),
     # Minutes between syncs; 0 turns the automatic sync off.
     "sync_minutes": ("SYNC_MINUTES", "60"),
+    # Once a day, ask GitHub for new releases; and approve compatible agent releases by themselves.
+    "check_updates": ("CHECK_UPDATES", "yes"),
+    "auto_update_agent": ("AUTO_UPDATE_AGENT", "no"),
     **{s.key: (s.key.upper(), s.default) for s in FRAME_SETTINGS},
 }
 
@@ -148,6 +151,8 @@ class Config:
     device_name: str
     public_url: str
     sync_minutes: str
+    check_updates: str
+    auto_update_agent: str
     defaults: dict[str, str]  # frame settings, by key
 
     def get(self, key: str) -> str:

@@ -56,7 +56,8 @@ APK's path. Agent releases are built by the `Agent release` workflow from
 
 Set `version` in `pyproject.toml`, merge it, and push the tag `v<version>`. The
 `Server release` workflow publishes `ghcr.io/ory-the-human/reframe:<version>`
-(and `:latest`) for amd64 and arm64. Then update `version` in
+(and `:latest`) for amd64 and arm64, and a GitHub release `v<version>` with generated
+notes; servers find new versions through that release (their daily update check). Then update `version` in
 `deploy/nixos/reframe.nix` and the image tag in the README.
 
 ## Ambient API limits

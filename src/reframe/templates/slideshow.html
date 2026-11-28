@@ -26,9 +26,12 @@
     #message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
                color: #888; font: 18px system-ui, sans-serif; text-align: center; padding: 24px; }
     /* The settings panel, only when the frame's agent serves the page. */
-    #gear, #panel { position: fixed; display: none; color: #fff; font: 26px system-ui, sans-serif;
+    #gear, #panel, #update, #updatemsg { position: fixed; display: none; color: #fff; font: 26px system-ui, sans-serif;
                     background: rgba(0, 0, 0, 0.75); border-radius: 16px; }
     #gear { top: 16px; right: 16px; padding: 12px 22px; font-size: 48px; }
+    #update { top: 16px; right: 100px; padding: 12px 22px; font-size: 48px; }
+    #update i { position: absolute; top: 14px; right: 14px; width: 14px; height: 14px; border-radius: 50%; background: #eb9a92; }
+    #updatemsg { top: 16px; right: 16px; padding: 24px 28px; width: 600px; max-width: calc(100vw - 32px); box-sizing: border-box; }
     #panel { top: 16px; right: 16px; padding: 12px 28px; width: 600px; max-width: calc(100vw - 32px); box-sizing: border-box; }
     #panel .row { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 72px; margin: 16px 0; }
     #panel button { font: inherit; min-width: 80px; min-height: 72px; padding: 0 24px; border: 0; border-radius: 12px; background: #444; color: #fff; }
@@ -50,6 +53,8 @@
 <body>
 <div id="stage"><div id="message">Loading…</div></div>
 <div id="gear">⚙</div>
+<div id="update">⇩<i></i></div>
+<div id="updatemsg"></div>
 <div id="panel">
   <div id="main">
     <div class="row">Seconds per photo
@@ -92,6 +97,7 @@
   var seq = 0;          // bumped per slide change, so a slow load can't override a newer one
   var agentHere = false; // served by the frame's agent, which offers the settings panel
   var asleep = false;    // the frame's screen is off: no timer, and no video
+  var updateAt = null;   // the server's address, when the owner has an update to do there
 
   // Each screen can override the shared settings: ?interval=10&layout=pair&orientation=portrait&shuffle=no&fill=black&date=no
   function applyOverrides(d) {
@@ -313,6 +319,7 @@
         display = applyOverrides(data.display);
         items = data.items;
         agentHere = !!data.agent;
+        updateAt = data.update || null;
         if (data.page_version && data.page_version !== PAGE_VERSION) newPage = data.page_version;
         if (before !== JSON.stringify(display)) {
           queue = [];
@@ -374,16 +381,26 @@
   var gear = document.getElementById("gear"), panel = document.getElementById("panel");
   var gearTimer = null, panelTimer = null;
   function $(id) { return document.getElementById(id); }
+  var upd = $("update"), updMsg = $("updatemsg"), msgTimer = null;
   document.addEventListener("click", function (e) {
-    if (!agentHere || panel.style.display === "block" || e.target === gear) return;
+    if (!agentHere || panel.style.display === "block" || e.target === gear || upd.contains(e.target) || e.target === updMsg) return;
     gear.style.display = "block";
+    upd.style.display = updateAt ? "block" : "none";
     clearTimeout(gearTimer);
-    gearTimer = setTimeout(function () { gear.style.display = "none"; }, 15000);
+    gearTimer = setTimeout(function () { gear.style.display = upd.style.display = "none"; }, 15000);
   });
+  upd.addEventListener("click", function () {
+    gear.style.display = upd.style.display = "none";
+    updMsg.textContent = "An update is available. Go to your reframe server at " + updateAt + " to update.";
+    updMsg.style.display = "block";
+    clearTimeout(msgTimer);
+    msgTimer = setTimeout(function () { updMsg.style.display = "none"; }, 15000);
+  });
+  updMsg.addEventListener("click", function () { updMsg.style.display = "none"; });
   function closePanel() { panel.style.display = "none"; showMain(); }
   function touched() { clearTimeout(panelTimer); panelTimer = setTimeout(closePanel, 45000); }
   gear.addEventListener("click", function () {
-    gear.style.display = "none";
+    gear.style.display = upd.style.display = "none";
     panel.style.display = "block";
     showSettings();
     touched();

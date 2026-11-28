@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 from .config import Config
 from .frames import registry
-from .frames.kiosk import AGENT_APK_SHA256, AGENT_VERSION, COZYLA_PKG, KIOSK_PKG, kiosk_settings
+from .frames.kiosk import COZYLA_PKG, KIOSK_PKG, agent_release, kiosk_settings
 from .store import read_json, write_json
 
 API_VERSION = 1
@@ -42,12 +42,13 @@ def ensure_key(cfg: Config, frame: registry.FrameConfig) -> str:
     return frame.agent_key
 
 
-def update_target() -> dict[str, str]:
-    """The agent APK frames should run: a local build ($AGENT_APK) or the pinned release."""
+def update_target(cfg: Config) -> dict[str, str]:
+    """The agent APK frames should run: a local build ($AGENT_APK), else the pinned or approved release."""
     local = os.environ.get("AGENT_APK")
     if local:
         return {"version": "local", "sha256": hashlib.sha256(Path(local).read_bytes()).hexdigest(), "url": "/agent/v1/apk"}
-    return {"version": AGENT_VERSION, "sha256": AGENT_APK_SHA256, "url": "/agent/v1/apk"}
+    release = agent_release(cfg)
+    return {"version": release["version"], "sha256": release["sha256"], "url": "/agent/v1/apk"}
 
 
 def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
@@ -59,7 +60,7 @@ def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
         "report_seconds": REPORT_SECONDS,
         "kiosk": None,
         "keep_disabled": [],
-        "agent": update_target(),
+        "agent": update_target(cfg),
     }
     if frame.is_kiosk:
         start_url = home_url(cfg, frame)
