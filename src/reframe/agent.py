@@ -8,6 +8,7 @@ the watchdog's recent fixes.
 """
 
 import hashlib
+import ipaddress
 import json
 import os
 import secrets
@@ -158,8 +159,24 @@ def _sample(report: dict[str, Any], at: float) -> dict[str, Any]:
     }
 
 
+def _follow_ip(cfg: Config, frame_id: str, ip: Any) -> None:
+    """Keeps the frame's adb address on the IP the agent reports, so DHCP changes need no edit."""
+    try:
+        ip = str(ipaddress.IPv4Address(str(ip)))
+    except ValueError:
+        return
+    # Reload so a stale copy doesn't overwrite UI edits made since the request began.
+    frame = registry.find(registry.load_all(cfg), frame_id)
+    host, _, port = frame.address.partition(":")
+    if frame.kind == "cozyla_adb" and host != ip:
+        frame.address = f"{ip}:{port or 5555}"
+        registry.update(cfg, frame)
+
+
 def save_report(cfg: Config, frame: registry.FrameConfig, report: dict[str, Any]) -> None:
     now = time.time()
+    if "ip" in report:
+        _follow_ip(cfg, frame.id, report["ip"])
     state = load(cfg, frame.id) or {}
     fixes = state.get("fixes", [])
     for fix in report.get("fixes") or []:
