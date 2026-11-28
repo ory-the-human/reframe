@@ -129,7 +129,8 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
   "screen": {"on": true, "why": "schedule", "lux": 40, "brightness": 180},
   "foreground": "uk.nktnet.webviewkiosk",
   "fixes": [{"at": 1795000000, "what": "Turned the Cozyla app off again"}],
-  "local_port": 1992
+  "local_port": 1992,
+  "ip": "192.168.0.56"
 }
 ```
 
@@ -137,6 +138,8 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
   state (`schedule`, `dark`, `touch`, `on`). `fixes` are only those since the last
   report; `at` is a Unix time.
 - `local_port`: sent once the agent can serve the slideshow itself (below).
+- `ip`: the frame's Wi-Fi IPv4 address (from agent 0.4.2). The server keeps the frame's adb
+  address current from it, keeping the port (default 5555).
 - The reply is `{"ok": true, "config_version": "…"}`. When that differs from the
   agent's, it fetches the config again, so settings changes arrive within a minute.
   It has `"screenshot": true` when a screenshot was asked for, and `"reboot": true`

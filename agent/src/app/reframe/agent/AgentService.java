@@ -11,12 +11,14 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.net.wifi.WifiManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.format.Formatter;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -261,6 +263,8 @@ public class AgentService extends Service {
         r.put("fixes", sending);
         r.put("update_error", updater.error());
         if (mirror.ready()) r.put("local_port", LocalServer.PORT);
+        int ip = ((WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE)).getConnectionInfo().getIpAddress();
+        if (ip != 0) r.put("ip", Formatter.formatIpAddress(ip));
         return r;
     }
 

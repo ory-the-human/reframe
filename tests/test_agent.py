@@ -80,6 +80,22 @@ class AgentTest(unittest.TestCase):
         display = self.client.get("/agent/v1/slideshow", headers=self.auth).get_json()["display"]
         self.assertEqual((display["interval"], display["sound"], display["volume"]), (20, True, 60))
 
+    def address(self):
+        return registry.find(registry.load_all(self.cfg), self.frame.id).address
+
+    def test_reported_ip_updates_the_address(self):
+        stale = registry.find(registry.load_all(self.cfg), self.frame.id)
+        self.frame.name = "renamed"  # edited in the UI after the report's copy was loaded
+        registry.update(self.cfg, self.frame)
+        agent.save_report(self.cfg, stale, {"ip": "10.0.0.9"})
+        saved = registry.find(registry.load_all(self.cfg), self.frame.id)
+        self.assertEqual((saved.address, saved.name), ("10.0.0.9:5555", "renamed"))
+
+    def test_bad_or_missing_ip_keeps_the_address(self):
+        self.report({"ip": "nope"})
+        self.report({})
+        self.assertEqual(self.address(), "10.0.0.5:5555")
+
 
 if __name__ == "__main__":
     unittest.main()
