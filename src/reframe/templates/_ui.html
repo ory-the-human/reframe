@@ -93,8 +93,8 @@
 {%- endmacro %}
 
 {# Text fields don't apply on change: give `save` for a button in the row, or put a Save button under the group. #}
-{% macro text_row(title, name, value="", type="text", placeholder="", save=None, subtitle=None) -%}
-{% call row(title, subtitle, tag="label") %}<input type="{{ type }}" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" autocomplete="off">
+{% macro text_row(title, name, value="", type="text", placeholder="", save=None, subtitle=None, autofocus=False) -%}
+{% call row(title, subtitle, tag="label") %}<input type="{{ type }}" name="{{ name }}" value="{{ value }}" placeholder="{{ placeholder }}" autocomplete="off"{{ " autofocus" if autofocus }}>
   {%- if save %}<button class="btn">{{ save }}</button>{% endif %}{% endcall %}
 {%- endmacro %}
 

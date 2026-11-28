@@ -1,0 +1,66 @@
+# Development
+
+Notes for working on reframe. To install and use it, see the [README](../README.md).
+
+## Background
+
+- [PLAN.md](../PLAN.md): the phased plan.
+- [decisions.md](decisions.md): why reframe looks like this.
+- [roadmap.md](roadmap.md): where it's going, including Home Assistant.
+- [hosted-auth.md](hosted-auth.md): the planned hosted Google sign-in.
+- [agent.md](agent.md): the Android app on kiosk frames.
+- [cozyla-frame.md](cozyla-frame.md): what we found on the Cozyla frames.
+
+## Run from source
+
+The repo's `docker-compose.yml` is the development compose file: it builds the
+image from the checkout and reads settings from `.env`.
+
+```sh
+cp .env.example .env   # set WEB_PASSWORD
+docker compose up -d --build
+docker compose run --rm reframe sync --dry-run   # CLI against the same data
+```
+
+Without Docker (Python 3.9+; kiosk and video features also need `adb` and `ffmpeg`):
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -e .
+DATA_DIR=./data WEB_PASSWORD=dev .venv/bin/reframe web --port 1992
+```
+
+A server started on a copy of real data syncs to the real frames 30 seconds
+after it starts. Set `SYNC_MINUTES=0` to prevent that.
+
+## Tests
+
+```sh
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
+```
+
+## Adding a source or a frame type
+
+- Source: implement `Source` from `src/reframe/sources/base.py` and register it
+  in `src/reframe/sources/__init__.py`.
+- Frame: implement `Frame` from `src/reframe/frames/base.py` and register it in
+  `src/reframe/frames/__init__.py`.
+
+## Frame agent
+
+The agent's source is in `agent/`. Build it with `agent/build.sh`. To install a
+local build on kiosk frames instead of the pinned release, set `AGENT_APK` to the
+APK's path. Agent releases are built by the `Agent release` workflow from
+`agent-v*` tags; see [agent.md](agent.md).
+
+## Releasing the server
+
+Set `version` in `pyproject.toml`, merge it, and push the tag `v<version>`. The
+`Server release` workflow publishes `ghcr.io/ory-the-human/reframe:<version>`
+(and `:latest`) for amd64 and arm64. Then update `version` in
+`deploy/nixos/reframe.nix` and the image tag in the README.
+
+## Ambient API limits
+
+The Ambient API allows 240 `mediaItems.list` calls per device per day, with up
+to 100 items per call. A missing `nextPageToken` doesn't guarantee the listing
+ended.

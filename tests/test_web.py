@@ -4,6 +4,8 @@ import io
 import os
 import tempfile
 import unittest
+from base64 import b64encode
+from unittest import mock
 
 from PIL import Image
 
@@ -79,6 +81,51 @@ class WebTest(unittest.TestCase):
         adb = registry.add(self.cfg, "g", "cozyla_adb", address="x:5555")
         for path in ("/", "/settings", f"/frames/{frame.id}", f"/frames/{adb.id}", "/frames/new?kind=cozyla_adb", f"/albums/{self.a['id']}"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
+
+
+class AuthTest(unittest.TestCase):
+    PAGE = {"Accept": "text/html"}
+    tearDown = WebTest.tearDown
+
+    def setUp(self):
+        WebTest.setUp(self)
+        os.environ["WEB_PASSWORD"] = "pw"
+        self.addCleanup(os.environ.pop, "WEB_PASSWORD", None)
+        self.thumb = f"/thumb/albums/{self.a['id']}/p.jpg"
+
+    def test_page_loads_go_to_the_login_page_and_other_requests_get_a_bare_401(self):
+        reply = self.client.get("/settings?x=1", headers=self.PAGE)
+        self.assertEqual((reply.status_code, reply.location), (302, "/login?next=/settings?x%3D1"))
+        reply = self.client.get(self.thumb)
+        self.assertEqual(reply.status_code, 401)
+        self.assertNotIn("WWW-Authenticate", reply.headers)
+
+    @mock.patch("reframe.web.time.sleep")
+    def test_login_and_logout(self, sleep):
+        reply = self.client.post("/login?next=/settings", data={"password": "nope"})
+        self.assertIn(b"Wrong password", reply.data)
+        sleep.assert_called_once()
+        self.assertEqual(self.client.get("/", headers=self.PAGE).status_code, 302)
+        self.assertEqual(self.client.post("/login?next=//evil.com", data={"password": "pw"}).location, "/")
+        self.assertEqual(self.client.post("/login?next=/settings", data={"password": "pw"}).location, "/settings")
+        self.assertIn(b"Log out", self.client.get("/").data)
+        self.client.post("/logout")
+        self.assertEqual(self.client.get(self.thumb).status_code, 401)
+
+    def test_basic_auth_still_works_for_scripts(self):
+        def get(password):
+            return self.client.get("/", headers={"Authorization": "Basic " + b64encode(f"x:{password}".encode()).decode()})
+
+        self.assertEqual(get("pw").status_code, 200)
+        reply = get("nope")
+        self.assertEqual(reply.status_code, 401)
+        self.assertNotIn("WWW-Authenticate", reply.headers)
+
+    def test_slideshows_stay_open_and_no_password_means_no_login(self):
+        self.assertEqual(self.client.get("/show/nokey", headers=self.PAGE).status_code, 404)
+        os.environ.pop("WEB_PASSWORD")
+        self.assertNotIn(b"Log out", self.client.get("/").data)
+        self.assertEqual(self.client.get("/login").location, "/")
 
 
 if __name__ == "__main__":
