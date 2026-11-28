@@ -148,6 +148,37 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.files("x"), ["1"])
         self.assertEqual(self.files("y"), ["1", "2"])
 
+    def test_album_sync_leaves_other_albums_alone(self):
+        self.frame("f", albums=["a", "b"])
+        self.source.content = {"a": ["1", "2", "3", "4", "5"], "b": ["6", "7", "8", "9", "10"]}
+        self.sync()
+        self.source.content["a"].remove("5")
+        self.source.content["b"].remove("10")
+        self.sync(album="a")
+        self.sync(album="a")
+        self.assertNotIn("5", self.files("f"))
+        self.assertIn("10", self.files("f"))
+        self.sync()  # b's first listing without 10
+        self.assertIn("10", self.files("f"))
+        self.assertIsNone(sync.last_run(self.cfg)["album"])
+        self.assertEqual(sync.last_run(self.cfg, "a")["started"], sync.last_run(self.cfg)["started"])
+        self.sync()
+        self.assertNotIn("10", self.files("f"))
+
+    def test_album_sync_skips_other_frames_and_keeps_shared_files(self):
+        self.frame("f", albums=["a", "b"])
+        self.frame("g", albums=["b"])
+        self.source.content = {"a": ["1", "s"], "b": ["2", "s"]}
+        self.sync()
+        self.source.content["a"].remove("s")
+        self.source.content["b"].append("3")
+        for _ in range(2):
+            summary = self.sync(album="a")
+        self.assertEqual([f["frame"] for f in summary["frames"]], ["f"])
+        self.assertEqual(self.files("f"), ["1", "2", "s"])
+        self.assertEqual(self.files("g"), ["2", "s"])
+        self.assertEqual(sync.last_run(self.cfg, "a")["album"], "a")
+
     def test_videos_converted_only_where_on(self):
         self.frame("on")
         registry.add(self.cfg, "off", "folder", folder=str(Path(self.tmp.name) / "off"), display={"convert_videos": "no"})

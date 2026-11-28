@@ -209,7 +209,8 @@ def album_add():
     except (share_link.ShareLinkError, requests.RequestException) as e:
         flash(f"Couldn't add the album: {e}", "error")
         return redirect(url_for("index"))
-    flash(f"Added {a['name']}. Frames that show every album get it at the next sync.", "ok")
+    _schedule(a["id"])
+    flash(f"Added {a['name']}. Frames that show every album get it {_soon()}.", "ok")
     return redirect(url_for("album_page", album_id=a["id"]))
 
 
@@ -261,7 +262,8 @@ def album_page(album_id: str):
                   "url": url_for("album_file", album_id=album_id, name=p.name)} for p, mime in local.files(cfg, album_id)]
     else:
         items = [{"name": p.name, "thumb": _thumb_url(cfg, p)} for p in album["photos"] if p.suffix.lower() in IMAGE_SUFFIXES]
-    return render_template("album.html", album=album, items=items)
+    return render_template("album.html", album=album, items=items, sync_running=_sync_lock.locked(),
+                           run=sync.last_run(cfg, album_id), now=time.time())
 
 
 @app.post("/albums/<album_id>/upload")
@@ -270,7 +272,8 @@ def album_upload(album_id: str):
     uploads = [f for f in request.files.getlist("files") if f.filename and local.media_type(f.filename)]
     for f in uploads:
         local.save_upload(cfg, album_id, f)
-    flash(f"Uploaded {len(uploads)} files. Frames get them at the next sync.", "ok")
+    _schedule(album_id)
+    flash(f"Uploaded {len(uploads)} files. Frames get them {_soon()}.", "ok")
     return redirect(url_for("album_page", album_id=album_id))
 
 
@@ -284,38 +287,63 @@ def album_file(album_id: str, name: str):
 def album_file_delete(album_id: str, name: str):
     cfg, _ = _local_album(album_id)
     (local.album_dir(cfg, album_id) / name).unlink(missing_ok=True)
-    flash(f"Deleted {name}. The next sync takes it off the frames.", "ok")
+    _schedule(album_id)
+    flash(f"Deleted {name}. It comes off the frames {_soon()}.", "ok")
     return redirect(url_for("album_page", album_id=album_id))
 
 
 # Held while this process syncs; sync.run's file lock also covers the CLI.
 _sync_lock = threading.Lock()
 _last_sync = 0.0
+# Automatic syncs due soon after an album change: album id (None for all) -> due time.
+_pending: dict[Optional[str], float] = {}
 
 
-def _run_sync(reason: str) -> None:
+def _schedule(album_id: Optional[str]) -> None:
+    _pending[album_id] = time.time() + 60
+
+
+def _soon() -> str:
+    return "in a minute or two" if config.load().sync_interval else "at the next sync"
+
+
+def _run_sync(reason: str, album: Optional[str] = None) -> bool:
+    """Run a sync unless one is running; True if it ran."""
     global _last_sync
     if not _sync_lock.acquire(blocking=False):
-        return
+        return False
     try:
-        _last_sync = time.time()
-        summary = sync.run(config.load(), log=print)
+        if not album:
+            _last_sync = time.time()
+        summary = sync.run(config.load(), log=print, album=album)
         failed = sum(1 for f in summary["frames"] if f["error"])
         print(f"sync ({reason}): " + (f"failed: {summary['error']}" if summary["error"]
                                        else f"{len(summary['frames'])} frames, {failed} with errors"))
+        return True
     except sync.SyncBusy:
         print(f"sync ({reason}) skipped: a sync is already running")
+        return False
     finally:
         _sync_lock.release()
+
+
+def _tick() -> None:
+    interval = config.load().sync_interval
+    if not interval:
+        return
+    if time.time() - _last_sync >= interval:
+        _run_sync("scheduled")
+    # Kept until it runs, so a busy sync only delays it.
+    for album, due in list(_pending.items()):
+        if due <= time.time() and _run_sync("album changed", album) and _pending.get(album) == due:
+            del _pending[album]
 
 
 def _sync_loop() -> None:
     time.sleep(30)
     while True:
         try:
-            interval = config.load().sync_interval
-            if interval and time.time() - _last_sync >= interval:
-                _run_sync("scheduled")
+            _tick()
         except Exception as e:
             print(f"sync loop: {type(e).__name__}: {e}")
         time.sleep(60)
@@ -327,6 +355,14 @@ def sync_now():
         threading.Thread(target=_run_sync, args=("now",), daemon=True).start()
         flash("Sync started.", "ok")
     return redirect(url_for("index"))
+
+
+@app.post("/albums/<album_id>/sync")
+def album_sync(album_id: str):
+    if not _sync_lock.locked():
+        threading.Thread(target=_run_sync, args=("album", album_id), daemon=True).start()
+        flash("Sync started.", "ok")
+    return redirect(url_for("album_page", album_id=album_id))
 
 
 @app.post("/login/start")
@@ -637,6 +673,8 @@ def frame_albums(frame_id: str):
         else:
             _show_album(frame, album, on, albums)
         registry.update(cfg, frame)
+        if on:
+            _schedule(album and album["id"])
     return redirect(back)
 
 
