@@ -440,6 +440,9 @@ def test_list():
 
 
 FRAME_KINDS = {"cozyla_adb": "Cozyla frame", "folder": "Folder", "web": "Browser slideshow"}
+# The Add frame choices: "kiosk" adds a cozyla_adb frame and sets it up as a kiosk.
+ADD_KINDS = {"kiosk": "Cozyla frame", "web": "Browser slideshow", "folder": "Folder or mounted share",
+             "cozyla_adb": "Cozyla over adb (advanced)"}
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 THUMB_DIRS = ("albums", "frames", "agents")
 
@@ -612,18 +615,24 @@ def _frame_form(cfg: config.Config, frame: registry.FrameConfig):
 @app.route("/frames/new", methods=["GET", "POST"])
 def frame_new():
     cfg = config.load()
-    kind = request.values.get("kind", "web")
-    frame = registry.FrameConfig(id="", name="", kind=kind if kind in registry.KINDS else "web")
+    choice = request.values.get("kind", "kiosk")
+    choice = choice if choice in ADD_KINDS else "kiosk"
+    frame = registry.FrameConfig(id="", name="", kind="cozyla_adb" if choice == "kiosk" else choice)
     if request.method == "POST":
         try:
             _frame_from_form(cfg, frame)
+            if choice == "kiosk":
+                _public_base(cfg)
             added = registry.add(cfg, frame.name, frame.kind, address=frame.address, folder=frame.folder)
         except frames.FrameError as e:
             flash(str(e), "error")
         else:
+            if choice == "kiosk":
+                flash(f"Added {added.name}. Setting it up as a kiosk…", "ok")
+                return _start_kiosk(cfg, added, deprovisioning=False)
             flash(f"Added {added.name}. It shows every album; pick some below to show only those.", "ok")
             return redirect(url_for("frame_edit", frame_id=added.id))
-    return render_template("frame_new.html", frame=frame, kinds=registry.KINDS)
+    return render_template("frame_new.html", frame=frame, choice=choice, kinds=ADD_KINDS)
 
 
 def _find_frame(cfg: config.Config, frame_id: str) -> registry.FrameConfig:
@@ -772,7 +781,10 @@ def _run_kiosk_job(cfg: config.Config, frame: registry.FrameConfig, deprovisioni
 
 def _kiosk_action(frame_id: str, deprovisioning: bool):
     cfg = config.load()
-    frame = _find_frame(cfg, frame_id)
+    return _start_kiosk(cfg, _find_frame(cfg, frame_id), deprovisioning)
+
+
+def _start_kiosk(cfg: config.Config, frame: registry.FrameConfig, deprovisioning: bool):
     if frame.kind != "cozyla_adb":
         abort(400)
     server = ""

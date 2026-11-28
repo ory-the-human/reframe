@@ -99,10 +99,32 @@ class WebTest(unittest.TestCase):
             web._tick()
         self.assertEqual(web._pending, {})
 
+    def test_adding_a_cozyla_frame_sets_it_up_as_a_kiosk(self):
+        def add(name):
+            return self.client.post("/frames/new", data={"kind": "kiosk", "name": name, "address": "10.0.0.9"})
+
+        self.assertNotIn(b"Location", add("x").data)  # no address frames can reach: refused
+        self.assertEqual(registry.load_all(self.cfg), [])
+        config.save_settings({"public_url": "http://10.0.0.2:1992"})
+        inline = lambda target, args, daemon: mock.Mock(start=lambda: target(*args))
+        with mock.patch.object(web.threading, "Thread", side_effect=inline), \
+             mock.patch.object(web.kiosk, "provision", return_value={"provisioned_at": 1}) as provision:
+            r = add("ok")
+            provision.side_effect = web.frames.FrameError("could not connect")
+            add("bad")
+        ok, bad = registry.load_all(self.cfg)
+        self.assertEqual(r.headers["Location"], f"/frames/{ok.id}")
+        self.assertEqual((ok.kind, ok.address, ok.is_kiosk), ("cozyla_adb", "10.0.0.9:5555", True))
+        self.assertEqual(provision.call_args.args[3], "http://10.0.0.2:1992")
+        self.assertEqual(bad.kiosk, {})
+        page = self.client.get(f"/frames/{bad.id}").data
+        self.assertIn(b"could not connect", page)
+        self.assertIn(b"Set up as kiosk", page)
+
     def test_pages_render(self):
         frame = registry.add(self.cfg, "f", "web", albums=[self.a])
         adb = registry.add(self.cfg, "g", "cozyla_adb", address="x:5555")
-        for path in ("/", "/settings", f"/frames/{frame.id}", f"/frames/{adb.id}", "/frames/new?kind=cozyla_adb", f"/albums/{self.a['id']}"):
+        for path in ("/", "/settings", f"/frames/{frame.id}", f"/frames/{adb.id}", "/frames/new", "/frames/new?kind=cozyla_adb", f"/albums/{self.a['id']}"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
 
 

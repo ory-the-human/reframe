@@ -91,23 +91,25 @@ Each album's page lets you rename or remove it and choose which frames show it.
 On the **General** page, choose **Add frame…** and pick a type. A new frame
 shows every album, including new ones, until you pick albums on its page.
 
-**Cozyla frame.** Enter the frame's address, such as `192.168.1.50:5555`, then
-press **Check** on its page. A Cozyla connects without asking. Other Android
-frames show an "Allow USB debugging?" prompt the first time: tick "Always allow"
-and check again.
+**Cozyla frame.** Enter the frame's address, such as `192.168.1.50` (port 5555
+unless you give another), and press **Add and set up**. reframe adds the frame
+and sets it up as a kiosk in the same step, which takes about a minute: it
+installs reframe's agent and Webview Kiosk as the home screen, and turns off the
+Cozyla app. The frame then keeps playing when the server is off, and its page
+gains a screen schedule, turning off in a dark room, health readings,
+screenshots and a reboot button. Tap the slideshow on the frame for a settings
+panel. **Restore the Cozyla app** on the frame's page puts the frame back as it
+was. If the setup fails, the frame stays and **Set up as kiosk…** runs it again.
+
+A new Cozyla has adb open. A frame that already ran the agent opens it only for
+2 minutes after power-on: unplug it, plug it back in, and add it within
+2 minutes. For kiosks to reach the server, set Settings → "Address frames use to
+reach this server" if the address you opened the web UI with won't work from the
+frame. See [docs/agent.md](docs/agent.md) for how kiosk frames work.
 
 > **Security:** a Cozyla's adb connection has no password and runs as root.
 > Anything on the same network can take over the frame. Keep it on an isolated
 > network, such as a guest Wi-Fi. See [docs/cozyla-frame.md](docs/cozyla-frame.md).
-
-Optionally, press **Set up as kiosk…** to replace the Cozyla app with reframe's
-slideshow. This takes about a minute. The frame then keeps playing when the
-server is off, and its page gains a screen schedule, turning off in a dark room,
-health readings, screenshots and a reboot button. Tap the slideshow on the frame
-for a settings panel. **Restore the Cozyla app** puts the frame back as it was.
-For kiosks to reach the server, set Settings → "Address frames use to reach this
-server" if the address you opened the web UI with won't work from the frame.
-See [docs/agent.md](docs/agent.md) for how kiosk frames work.
 
 **Browser slideshow.** The frame's page shows a slideshow link and a QR code.
 Open it on the screen. The link works as that screen's password, so share it
@@ -116,6 +118,13 @@ a setting on one screen only, add it to the link, such as `?interval=10`.
 
 **Folder.** Mount the folder into the container (see the commented line in the
 compose file), then enter the path inside the container, such as `/frame`.
+
+**Cozyla over adb (advanced).** The older mode: the Cozyla app stays, and
+reframe pushes photos into it over adb, which stays open. Enter the address,
+then press **Check** on the frame's page. A Cozyla connects without asking.
+Other Android frames show an "Allow USB debugging?" prompt the first time: tick
+"Always allow" and check again. **Set up as kiosk…** on its page turns it into
+a kiosk later.
 
 ## Frame settings
 
@@ -168,6 +177,7 @@ reframe albums                          # list albums
 reframe albums add https://photos.app.goo.gl/… --name "Holidays"
 reframe frames                          # list frames
 reframe frames add "Kitchen" --type web
+reframe frames add "Hall" --type cozyla_adb --address 192.168.1.50 --kiosk
 reframe sync --dry-run                  # what a sync would change
 reframe health                          # what kiosk frames report
 reframe --help                          # all commands

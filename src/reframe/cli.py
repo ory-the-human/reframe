@@ -140,8 +140,12 @@ def cmd_frames(cfg: config.Config, args: argparse.Namespace) -> None:
     if args.action == "add":
         fields = {"address": args.address or "", "folder": args.folder or ""}
         fields["albums"] = [{"id": a, "name": a} for a in args.album or []]
+        if args.kiosk and not (args.url or cfg.public_url):
+            sys.exit("Give the server's address as frames see it: --url http://192.168.1.10:1992 (or set PUBLIC_URL).")
         frame = registry.add(cfg, args.name, args.type, **fields)
         print(f"Added {frame.name} ({frame.id}).")
+        if args.kiosk:
+            cmd_kiosk(cfg, argparse.Namespace(frame=frame.id, action="setup", url=args.url))
         return
     if args.action == "remove":
         frame = registry.find(frames.load_all(cfg), args.name)
@@ -463,6 +467,8 @@ def main() -> None:
     fp.add_argument("--address", help="cozyla_adb: host:port")
     fp.add_argument("--folder", help="folder: path inside the container")
     fp.add_argument("--album", action="append", metavar="ID", help="album id to show (repeat); default all")
+    fp.add_argument("--kiosk", action="store_true", help="cozyla_adb: also set it up as a kiosk (like `reframe kiosk setup`)")
+    fp.add_argument("--url", help="with --kiosk: this server's address as frames see it")
     fp = fsub.add_parser("remove", help="remove a frame")
     fp.add_argument("name", help="frame name or id")
     fp = fsub.add_parser("show", help="a frame's details, slideshow link and kiosk state")
