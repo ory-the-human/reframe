@@ -6,7 +6,7 @@
 {% if points %}
 {% set values = h.history | map(attribute=key) | reject("none") | list %}
 <div>
-  <p>{{ label }}: {{ fmt|format(values|min) }}–{{ fmt|format(values|max) }}{{ unit }} over {{ duration(h.history[-1].t - h.history[0].t) }}</p>
+  <p>{{ label }}: {{ fmt|format(values|last) }}{{ unit }} now · {{ fmt|format(values|min) }}–{{ fmt|format(values|max) }}{{ unit }} over {{ duration(h.history[-1].t - h.history[0].t) }}</p>
   <svg class="spark" height="36" viewBox="0 0 240 36" preserveAspectRatio="none" role="img" aria-label="{{ label }} history"><polyline points="{{ points }}"/></svg>
 </div>
 {% endif %}
