@@ -222,16 +222,32 @@
     if (!asleep) timer = setTimeout(advance, ms);
   }
 
+  // Android's WebView draws a grey play button on a video without a poster.
+  var NO_POSTER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
   function showVideo(item) {
+    var my = seq;
     var video = document.createElement("video");
+    video.poster = NO_POSTER;
+    video.preload = "auto";
     video.muted = !(agentHere && display.sound);
     video.autoplay = true;
     video.playsInline = true;
-    video.src = mediaUrl(item);
     video.taken = item.taken;
     video.onended = function () { schedule(0); };
-    video.onerror = function () { schedule(0); };
-    show([video], false);
+    video.onerror = function () { if (my === seq) schedule(0); };
+    // Keep the photo on screen until the video's first frame is ready.
+    var shown = false;
+    function reveal() {
+      if (shown) return;
+      shown = true;
+      if (my !== seq || asleep) { video.removeAttribute("src"); video.load(); return; }
+      show([video], false);
+      video.play().catch(function () {});
+    }
+    video.addEventListener("loadeddata", reveal);
+    setTimeout(reveal, 3000);
+    video.src = mediaUrl(item);
     schedule(MAX_VIDEO_MS);
   }
 
