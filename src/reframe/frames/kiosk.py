@@ -35,11 +35,11 @@ KIOSK_PREFS = f"{KIOSK_PREFS_DIR}/user_settings.xml"
 COZYLA_PKG = "com.cozyla.frame"
 
 AGENT_PKG = "app.reframe.agent"
-AGENT_VERSION = "0.4.1"
+AGENT_VERSION = "0.4.2"
 # The published release of the agent (agent/release.sh writes these). AGENT_APK
 # overrides it with a local build (agent/build.sh).
-AGENT_APK_URL = "https://github.com/ory-the-human/reframe/releases/download/agent-v0.4.1/reframe-agent-0.4.1.apk"
-AGENT_APK_SHA256 = "d7d5f2c4c9bd8cc7e2a2d26fdd6c44fd3e7a26c61198e33ac0230bd2b3b6585a"
+AGENT_APK_URL = "https://github.com/ory-the-human/reframe/releases/download/agent-v0.4.2/reframe-agent-0.4.2.apk"
+AGENT_APK_SHA256 = "31341d0bcb10ca87aef8ab4bc31b07a5c929b6b67f9c99d5df03085b5f2f688f"
 # Allwinner's BackgroundManagerService force-stops apps that aren't on this
 # comma-separated list (a system setting) soon after the screen goes off.
 KEEP_ALIVE_SETTING = "kill_background_services_list"
