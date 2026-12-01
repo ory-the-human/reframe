@@ -125,7 +125,7 @@ SETTINGS = {
     "check_updates": ("CHECK_UPDATES", "yes"),
     "auto_update_agent": ("AUTO_UPDATE_AGENT", "no"),
     # Nightly backups and how many to keep (BACKUP_KEEP_CHOICES), and whether they hold local albums' photos.
-    "backup_keep": ("BACKUP_KEEP", "full"),
+    "backup_keep": ("BACKUP_KEEP", "off"),
     "backup_local_photos": ("BACKUP_LOCAL_PHOTOS", "yes"),
     **{s.key: (s.key.upper(), s.default) for s in FRAME_SETTINGS},
 }

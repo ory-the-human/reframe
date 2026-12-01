@@ -101,8 +101,8 @@ class BackupTestCase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.tmps.append(tmp)
         os.environ["DATA_DIR"] = tmp.name
-        if settings:
-            config.save_settings(settings)
+        # Automatic backups are off by default; most tests need retention on.
+        config.save_settings({"backup_keep": "full", **settings})
         return config.load()
 
     def use(self, cfg):
@@ -241,6 +241,9 @@ class CreateTest(BackupTestCase):
         self.assertEqual(len(list(store.glob("*/*"))), 2)
         self.assertEqual(len(json.loads((backups.folder(self.cfg) / "hashes.json").read_text())), 2)
 
+    def test_off_by_default(self):
+        self.assertEqual(config.SETTINGS["backup_keep"][1], "off")
+
     def test_due(self):
         cfg = self.cfg
         self.assertFalse(backups.due(cfg, at(2026, 12, 1, 2, 59)))
@@ -307,7 +310,7 @@ class RestoreTest(BackupTestCase):
             backups.restore(new, str(bundle))
         with self.assertRaisesRegex(sealed.WrongKey, "doesn't fit"):
             backups.restore(new, str(bundle), sealed.new_key())
-        self.assertEqual(sorted(p.name for p in new.data_dir.iterdir()), [])
+        self.assertEqual(sorted(p.name for p in new.data_dir.iterdir()), ["settings.json"])  # only what fresh() wrote
 
         result = backups.restore(new, str(bundle), text.lower().replace("-", " "))
         self.assertTrue(result["adopted_key"])

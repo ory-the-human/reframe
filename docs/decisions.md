@@ -181,7 +181,7 @@ it gives frames you bought a new picture and a new owner. It's short to type.
 
 ## 9. Backups are encrypted, and list what they hold (2026-12-01)
 
-**Decision.** reframe backs up its data every night into `data/backups/`, always
+**Decision.** reframe can back up its data every night into `data/backups/` (off by default), always
 encrypted with a key it makes once and shows the owner (like Home Assistant). Files
 are sealed with AES-256-GCM in 1 MiB chunks (the STREAM construction, as in age),
 using `cryptography`. Photos of local albums are sealed once each into a shared
