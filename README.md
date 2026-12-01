@@ -169,8 +169,69 @@ there (it must work with your server's version), or by themselves if you turn on
 the gear when there's something to update on the server.
 
 Your albums, frames and settings are kept in the data folder (`./data` or
-`/var/lib/reframe`). Back it up and keep it private: it holds your album links
-and the photos in local albums.
+`/var/lib/reframe`). Keep it private: it holds your album links, the photos in
+local albums and your backup key. reframe backs it up by itself (see below).
+
+## Back up and restore
+
+Every night at 3:00, reframe backs up its settings, frames, albums and sync
+state into `backups/` in the data folder. Settings → Backups sets how many it
+keeps:
+
+- **7 daily, 4 weekly, 3 monthly** (the default): the last backup of each of the
+  last 7 days, plus the first of each of the last 4 weeks and 3 months.
+- **One of each**: one backup each for the day, the week and the month.
+- **Off**: no automatic backups. **Back up now** still works, and existing
+  backups are kept until you delete them.
+
+When you switch to fewer backups, the extra ones are deleted at the next backup.
+3:00 is the server's time zone, which is UTC in the container unless you set
+`TZ` (e.g. `TZ=Europe/Amsterdam` in `.env` for Docker Compose, or in
+`reframe.env` on NixOS).
+
+Linked albums are backed up as links only; their photos stay in Google Photos.
+The photos of local albums are included too, unless you turn off **Include
+photos of local albums**. Each photo is stored once, however many backups have
+it, so all the backups together take about one extra copy of your photos.
+Photos you have deleted are kept until no backup has them any more. Synced
+copies, downloads, thumbnails and screenshots aren't backed up; reframe makes
+them again.
+
+Backups are always encrypted with your **backup key**. reframe makes it once;
+open Settings → Backups → **Show key…** and keep it in a password manager. You
+need it to restore a backup on another machine, and nobody can recover it for
+you.
+
+The backups are on the same disk as everything else, so press **Download** on
+one now and then and keep the file somewhere else. A downloaded backup is one
+file with everything in it, including its photos.
+
+To restore, press **Restore…** next to a backup, or, on a new install, choose a
+downloaded file under **Restore from a file** and enter your backup key.
+Restoring:
+
+- first waits for a running sync to finish, and keeps syncs from starting until
+  it's done;
+- saves a backup of how things are now ("Before restoring"), so a restore can
+  be undone; reframe keeps the last two of these;
+- replaces settings, frames and albums with the backup's. Frames and albums
+  added since the backup was made are removed. If the backup doesn't have the
+  photos of local albums, the photos already on this server are left as they are;
+- has frames get their photos again at the next sync.
+
+A new install keeps the key of the backup you restore. A server that already
+has its own key keeps its own key.
+
+Uploading a backup in the web UI works up to 10 GB. For bigger backups, put the
+file in the data folder and restore it from the command line:
+
+```sh
+reframe backup list                                  # backups on this server
+reframe backup create                                # back up now
+reframe backup export <id> /data/                    # save one as a file, like Download
+reframe backup restore /data/reframe-backup-….tar --key XXXX-XXXX-…
+reframe backup key                                   # show the backup key
+```
 
 ## If the server's address changes
 
@@ -187,10 +248,12 @@ anyway:
 The frame keeps its albums, settings and photos, and **Restore the Cozyla app**
 still works.
 
-To move reframe to another machine, copy the data folder across first, then
-follow the same steps. Without the data folder you'd add each frame again, and
-reframe would no longer know how to restore it: you'd have to turn the Cozyla
-app back on yourself.
+To move reframe to another machine, download a backup (Settings → Backups),
+install reframe on the new machine and restore the backup there with your
+backup key (see [Back up and restore](#back-up-and-restore)). Then follow the
+same steps. Copying the data folder across works too. Without either you'd add
+each frame again, and reframe would no longer know how to restore it: you'd have
+to turn the Cozyla app back on yourself.
 
 ## Advanced
 
@@ -209,6 +272,8 @@ reframe frames add "Kitchen" --type web
 reframe frames add "Hall" --type cozyla_adb --address 192.168.1.50 --kiosk
 reframe sync --dry-run                  # what a sync would change
 reframe health                          # what kiosk frames report
+reframe backup create                   # back up now
+reframe backup restore /data/reframe-backup-….tar --key …
 reframe --help                          # all commands
 ```
 

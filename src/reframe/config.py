@@ -124,11 +124,16 @@ SETTINGS = {
     # Once a day, ask GitHub for new releases; and approve compatible agent releases by themselves.
     "check_updates": ("CHECK_UPDATES", "yes"),
     "auto_update_agent": ("AUTO_UPDATE_AGENT", "no"),
+    # Nightly backups and how many to keep (BACKUP_KEEP_CHOICES), and whether they hold local albums' photos.
+    "backup_keep": ("BACKUP_KEEP", "full"),
+    "backup_local_photos": ("BACKUP_LOCAL_PHOTOS", "yes"),
     **{s.key: (s.key.upper(), s.default) for s in FRAME_SETTINGS},
 }
 
 SYNC_CHOICES = {"0": "Never", "15": "Every 15 minutes", "30": "Every 30 minutes", "60": "Every hour",
                 "360": "Every 6 hours", "1440": "Once a day"}
+
+BACKUP_KEEP_CHOICES = {"full": "7 daily, 4 weekly, 3 monthly", "one": "One of each: day, week, month", "off": "Off"}
 
 
 def settings_for(frame: Any) -> list[Setting]:
@@ -153,6 +158,8 @@ class Config:
     sync_minutes: str
     check_updates: str
     auto_update_agent: str
+    backup_keep: str
+    backup_local_photos: str
     defaults: dict[str, str]  # frame settings, by key
 
     def get(self, key: str) -> str:

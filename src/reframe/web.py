@@ -23,11 +23,11 @@ from urllib.parse import urlparse
 import qrcode
 import qrcode.image.svg
 import requests
-from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, send_from_directory, session, url_for
+from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
 from markupsafe import Markup
 from PIL import Image, ImageOps
 
-from . import agent, config, frames, snapshots, sources, sync, updates
+from . import agent, backups, config, frames, sealed, snapshots, sources, sync, updates
 from .frames import kiosk, registry
 from .frames import web as web_frame
 from .sources import local, share_link
@@ -117,7 +117,7 @@ def _qr_svg(data: str) -> Markup:
 
 
 app.jinja_env.globals.update(qr_svg=_qr_svg, duration=agent.duration, clock=agent.clock, sparkline=agent.sparkline,
-                              adb_states=agent.ADB_STATES)
+                              adb_states=agent.ADB_STATES, when=backups.when, size=backups.size, backup_kinds=backups.KINDS)
 app.jinja_env.filters["hue"] = lambda text: zlib.crc32(text.encode()) % 360
 
 
@@ -190,7 +190,8 @@ def settings():
     cfg = config.load()
     if request.method == "POST":
         changes = {k: request.form.getlist(k)[-1].strip() for k in ("source", "client_id", "device_name", "public_url", "sync_minutes",
-                                                                      "check_updates", "auto_update_agent") if k in request.form}
+                                                                      "check_updates", "auto_update_agent", "backup_keep", "backup_local_photos")
+                   if k in request.form}
         try:
             changes.update(_settings_from_form())
         except frames.FrameError as e:
@@ -203,6 +204,9 @@ def settings():
         if changes.get("auto_update_agent") == "yes":
             updates.approve(config.load())
         return redirect(request.referrer or url_for("settings"))
+    if _backup_job.get("done") and not _backup_job.get("shown"):
+        _backup_job["shown"] = True
+        flash(_backup_job.get("error") or _backup_job.get("result", ""), "error" if _backup_job.get("error") else "ok")
     return render_template(
         "settings.html",
         cfg=cfg,
@@ -213,6 +217,10 @@ def settings():
         listing=_last_listing,
         latest_diff=snapshots.diff_latest(cfg),
         checked=updates.status(cfg),
+        backups=backups.status(cfg),
+        backup_key=backups.key(cfg),
+        backup_choices=config.BACKUP_KEEP_CHOICES,
+        backup_job=_backup_job if _backup_job and not _backup_job.get("done") else None,
         now=time.time(),
     )
 
@@ -365,10 +373,154 @@ def _sync_loop() -> None:
         except Exception as e:
             print(f"update check: {type(e).__name__}: {e}")
         try:
+            if backups.due(config.load()):
+                _start_backup_job("auto")
+        except Exception as e:
+            print(f"backup: {type(e).__name__}: {e}")
+        try:
             _tick()
         except Exception as e:
             print(f"sync loop: {type(e).__name__}: {e}")
         time.sleep(60)
+
+
+# The backup or restore running in the background, or the last one (with done=True).
+_backup_lock = threading.Lock()
+_backup_job: dict[str, Any] = {}
+
+
+def _start_backup_job(action: str, **kwargs: Any) -> bool:
+    """Runs a backup (auto, manual) or a restore in a thread; False if one is running."""
+    with _backup_lock:
+        if _backup_job and not _backup_job.get("done"):
+            return False
+        _backup_job.clear()
+        _backup_job.update(action=action, step="Starting", pct=0, done=False)
+    threading.Thread(target=_run_backup_job, args=(action,), kwargs=kwargs, daemon=True).start()
+    return True
+
+
+def _run_backup_job(action: str, source: str = "", key_text: str = "", upload: Optional[Path] = None) -> None:
+    global _last_listing
+    job = _backup_job
+
+    def progress(step: str, pct: int) -> None:
+        job.update(step=step, pct=pct)
+
+    try:
+        cfg = config.load()
+        if action == "restore":
+            r = backups.restore(cfg, source, key_text, progress, sync_lock=_sync_lock)
+            _frame_checks.clear()
+            _last_listing = None
+            cfg = config.load()
+            if cfg.sync_interval:
+                _pending[None] = time.time()
+            job["result"] = (f"Restored the backup from {backups.when(r['created'])}. "
+                             + ("Frames get their photos again in a minute or two." if cfg.sync_interval
+                                else "Press Sync now on General to give frames their photos again.")
+                             + (" This server keeps its own backup key." if r["own_key_kept"] else "")
+                             + " If this server's address changed, see the README on kiosk frames.")
+        else:
+            header = backups.run(cfg, action, progress)
+            job["result"] = (f"Backed up, with {header['photo_count']} photos ({backups.size(header['photo_bytes'])})."
+                             if header["photos_included"] else "Backed up, without photos.")
+        print(f"backup ({action}): {job['result']}")
+    except (backups.BackupError, sealed.WrongKey, sealed.Damaged) as e:
+        job["error"] = str(e)
+    except Exception as e:
+        job["error"] = f"{type(e).__name__}: {e}"
+    finally:
+        if job.get("error"):
+            print(f"backup ({action}) failed: {job['error']}")
+        if upload:
+            upload.unlink(missing_ok=True)
+        job.update(pct=100, done=True)
+
+
+def _backups_page() -> Response:
+    return redirect(url_for("settings") + "#backups")
+
+
+@app.post("/backups/create")
+def backup_create():
+    if _start_backup_job("manual"):
+        flash("Backing up. This page shows when it's done.", "ok")
+    else:
+        flash("A backup or restore is already running.", "error")
+    return _backups_page()
+
+
+@app.get("/backups/status")
+def backup_status():
+    return jsonify(dict(_backup_job))
+
+
+@app.get("/backups/<backup_id>/download")
+@_guard
+def backup_download(backup_id: str):
+    length, chunks, name = backups.bundle(config.load(), backup_id)
+    return Response(chunks, mimetype="application/x-tar",
+                    headers={"Content-Length": str(length), "Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/backups/<backup_id>/restore")
+@_guard
+def backup_restore(backup_id: str):
+    # Only saved backups by id: a path here would restore any file on the server.
+    if not backups.ID.fullmatch(backup_id):
+        abort(404)
+    backups.check(config.load(), backup_id)
+    if not _start_backup_job("restore", source=backup_id):
+        flash("A backup or restore is already running.", "error")
+    return _backups_page()
+
+
+@app.post("/backups/<backup_id>/delete")
+@_guard
+def backup_delete(backup_id: str):
+    backups.delete(config.load(), backup_id)
+    flash("Deleted the backup.", "ok")
+    return _backups_page()
+
+
+@app.post("/backups/upload")
+def backup_upload():
+    """A downloaded backup sent as the raw request body, so it streams to the data folder."""
+    cfg = config.load()
+    backups.folder(cfg).mkdir(parents=True, exist_ok=True)
+    path = backups.folder(cfg) / f".upload-{secrets.token_hex(6)}.tar"
+    try:
+        with open(path, "wb") as out:
+            for chunk in iter(lambda: request.stream.read(1 << 20), b""):
+                out.write(chunk)
+        key_text = request.headers.get("X-Backup-Key", "")
+        backups.check(cfg, str(path), key_text)
+    except (backups.BackupError, sealed.WrongKey, sealed.Damaged) as e:
+        path.unlink(missing_ok=True)
+        return jsonify(error=str(e)), 400
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    if not _start_backup_job("restore", source=str(path), key_text=key_text, upload=path):
+        path.unlink(missing_ok=True)
+        return jsonify(error="A backup or restore is already running."), 409
+    return jsonify(ok=True)
+
+
+@app.get("/backups/key.txt")
+def backup_key_file():
+    cfg = config.load()
+    backups.mark_key_saved(cfg)
+    text = (f"reframe backup key\n\n{backups.key(cfg)}\n\n"
+            "You need it to restore a reframe backup on another machine. Keep it somewhere safe.\n")
+    return Response(text, mimetype="text/plain", headers={"Content-Disposition": 'attachment; filename="reframe-backup-key.txt"'})
+
+
+@app.post("/backups/key/saved")
+def backup_key_saved():
+    backups.mark_key_saved(config.load())
+    return jsonify(ok=True)
 
 
 @app.post("/sync")
@@ -964,6 +1116,7 @@ def serve(host: str, port: int) -> None:
     from waitress import serve as waitress_serve
 
     app.secret_key = _secret_key()
+    backups.recover(config.load())
     threading.Thread(target=_sync_loop, daemon=True).start()
     print(f"reframe web UI on http://{host}:{port}")
     # Waitress caps request bodies at 1 GiB; a few phone videos in one upload can be more.

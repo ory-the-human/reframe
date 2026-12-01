@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import group, row, section, buttons, button, text_row, select_row, number_row, settings_groups, toggle %}
+{% from "_ui.html" import group, row, section, buttons, button, dialog, text_row, select_row, number_row, settings_groups, toggle %}
 {% block heading %}Settings{% endblock %}
 {% block content %}
 {% set here = url_for('settings') %}
@@ -15,6 +15,114 @@
   {{ toggle(here, "Update kiosk frames automatically", "auto_update_agent", cfg.auto_update_agent == "yes",
             subtitle="Installs new agent releases that work with this server version. Needs Check for updates.") }}
 {% endcall %}
+
+{% set b = backups %}
+{% if b.last and b.last.error %}{% set last_backup = "The last backup failed: " ~ b.last.error %}
+{% elif b.backups %}{% set last_backup = "Last backup: " ~ when(b.backups[0].created) ~ ", " ~ size(b.total_bytes) ~ " in all." %}
+{% else %}{% set last_backup = "No backups yet." %}{% endif %}
+{% if cfg.backup_keep == "off" %}{% set keep_sub = "Back up now still works. Existing backups are kept until you delete them." %}
+{% else %}{% set keep_sub = "Every night at 3:00. " ~ last_backup %}{% endif %}
+{% if b.will_delete %}{% set keep_sub = keep_sub ~ " " ~ b.will_delete ~ (" older backup" if b.will_delete == 1 else " older backups") ~ " will be deleted at the next backup." %}{% endif %}
+{% call group("Backups", id="backups", footer="Backups are encrypted and kept in the data folder on this server. Download one now and then to keep a copy somewhere else.") %}
+  <form method="post" action="{{ here }}" data-auto>{{ select_row("Automatic backups", "backup_keep", backup_choices, cfg.backup_keep, keep_sub) }}</form>
+  {{ toggle(here, "Include photos of local albums", "backup_local_photos", cfg.backup_local_photos == "yes",
+            subtitle="Photos kept on this server. Each is stored once, however many backups have it. Linked albums are backed up as links only.") }}
+  {% call row("Backup key", "Needed to restore a backup on another machine. Keep it in a password manager.",
+              value="Saved" if b.key_saved else "Not saved yet", tone=none if b.key_saved else "warn") %}
+    {{ button("Show key…", dialog="backup-key") }}
+  {% endcall %}
+{% endcall %}
+{% call buttons() %}{{ button("Back up now", action=url_for('backup_create')) }}{% endcall %}
+
+{% call dialog("backup-key", "Backup key") %}
+  <p>reframe can't restore a backup on another machine without this key, and nobody can recover it for you. Keep it in a password manager or print it.</p>
+  <p><code class="usercode" id="backup-key-text">{{ backup_key }}</code></p>
+  <div class="buttons"><button type="button" class="btn" id="backup-key-copy">Copy</button><a class="btn" href="{{ url_for('backup_key_file') }}">Download</a></div>
+{% endcall %}
+
+{% call group("Saved backups") %}
+  {% if backup_job %}
+  <div id="backup-job" data-status="{{ url_for('backup_status') }}">
+    {% call row("Restoring a backup" if backup_job.action == "restore" else "Backing up", backup_job.step) %}
+      <progress id="backup-progress" max="100" value="{{ backup_job.pct }}"></progress>
+    {% endcall %}
+  </div>
+  {% endif %}
+  {% for x in b.backups %}
+  {% set what = backup_kinds.get(x.kind, x.kind) ~ " · " ~ (("%d photos"|format(x.photo_count)) if x.photos_included else "No photos") ~ " · " ~ size(x.bytes) ~ " to download" %}
+  {% set confirm = "Restore the backup from " ~ when(x.created) ~ "? reframe first saves a backup of how things are now. Frames and albums added since then are removed; frames get their photos again at the next sync."
+                   ~ ("" if x.photos_included else " This backup doesn't have the photos of local albums; the photos on this server stay as they are.") %}
+  {% call row(when(x.created), what) %}
+    {{ button("Download", href=url_for('backup_download', backup_id=x.id)) }}
+    {{ button("Restore…", action=url_for('backup_restore', backup_id=x.id), confirm=confirm) }}
+    {{ button("Delete…", action=url_for('backup_delete', backup_id=x.id), style="danger", confirm="Delete the backup from " ~ when(x.created) ~ "?") }}
+  {% endcall %}
+  {% else %}
+  {% if not backup_job %}{{ row("No backups yet") }}{% endif %}
+  {% endfor %}
+{% endcall %}
+
+{% call group("Restore from a file", footer="A backup downloaded from this or another reframe server. For backups over 10 GB, use reframe backup restore on the command line.") %}
+  {% call row("Backup file", tag="label") %}<input type="file" id="restore-file" accept=".tar">{% endcall %}
+  {{ text_row("Backup key", "restore_key", placeholder="Only if it was made on another server") }}
+  <div id="restore-upload" hidden>{% call row("Uploading") %}<progress id="restore-upload-progress" max="100" value="0"></progress>{% endcall %}</div>
+{% endcall %}
+{% call buttons() %}<button type="button" class="btn" id="restore-start">Restore…</button>{% endcall %}
+
+<script>
+  (function () {
+    var copy = document.getElementById("backup-key-copy");
+    copy.onclick = function () {
+      var text = document.getElementById("backup-key-text"), ok = false;
+      // Plain http isn't a secure context, so navigator.clipboard is often missing.
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text.textContent);
+        ok = true;
+      } else {
+        var range = document.createRange();
+        range.selectNodeContents(text);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        try { ok = document.execCommand("copy"); } catch (e) {}
+      }
+      copy.textContent = ok ? "Copied" : "Press ⌘C or Ctrl+C";
+      if (ok) fetch("{{ url_for('backup_key_saved') }}", { method: "POST" });
+    };
+
+    document.getElementById("restore-start").onclick = function () {
+      var file = document.getElementById("restore-file").files[0];
+      if (!file) { alert("Choose a backup file first."); return; }
+      if (!confirm("Restore " + file.name + "? reframe first saves a backup of how things are now. Frames and albums added since the backup was made are removed; frames get their photos again at the next sync.")) return;
+      var box = document.getElementById("restore-upload"), bar = document.getElementById("restore-upload-progress");
+      box.hidden = false;
+      var xhr = new XMLHttpRequest();  // fetch can't report upload progress
+      xhr.open("POST", "{{ url_for('backup_upload') }}");
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.setRequestHeader("X-Backup-Key", document.querySelector("[name=restore_key]").value);
+      xhr.upload.onprogress = function (e) { if (e.lengthComputable) bar.value = 100 * e.loaded / e.total; };
+      xhr.onload = function () {
+        var reply = {};
+        try { reply = JSON.parse(xhr.responseText); } catch (e) {}
+        if (reply.error || xhr.status !== 200) { box.hidden = true; alert(reply.error || "The upload failed (" + xhr.status + ")."); return; }
+        location.reload();
+      };
+      xhr.onerror = function () { box.hidden = true; alert("The upload failed."); };
+      xhr.send(file);
+    };
+
+    var job = document.getElementById("backup-job");
+    if (!job) return;
+    function poll() {
+      fetch(job.dataset.status, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
+        if (!s.action || s.done) { location.reload(); return; }
+        document.getElementById("backup-progress").value = s.pct;
+        job.querySelector(".sub").textContent = s.step;
+        setTimeout(poll, 1000);
+      }).catch(function () { setTimeout(poll, 3000); });
+    }
+    setTimeout(poll, 1000);
+  })();
+</script>
 
 {% if cfg.source == "google_ambient" %}
 <form method="post" action="{{ here }}">
