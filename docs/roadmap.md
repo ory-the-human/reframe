@@ -28,6 +28,10 @@ scheduled), **idea** (worth recording, undecided).
 | Alerts | later | Sync failures, an album link that stops working, a frame that stops reporting, runs hot or fills up. Leaning ntfy (one URL setting); email the alternative. |
 | Several frames per worker | done | Each with its own type, albums and display settings ([decisions.md](decisions.md), entry 5). |
 | Browser slideshow frame (`web`) | done | Full-screen slideshow for any browser, with shared display settings and per-screen overrides. |
+| One-step Cozyla setup | done | Add a Cozyla frame and it is set up as a kiosk in the same step; plain "Cozyla over adb" stays as the advanced option. The agent reports its IP, so the server follows a frame whose address changes. |
+| Per-album sync | done | Sync now on an album's page, and an automatic sync of just that album a minute or two after it's added, turned on for a frame, or changed. |
+| Login page | done | Password only, with a 30-day session; basic auth still works for scripts. |
+| Update check and agent updates | done | Daily check of GitHub releases (can be turned off), shown on the General page and as an arrow on kiosk frames. Agent releases name the oldest server they work with; the owner approves each one, or turns on automatic agent updates. The pinned agent stays the floor for new frames. |
 | Date taken caption | done | Each photo's date at its bottom (`display_date`). Shown in the time zone where it was taken. |
 
 ## Google Photos for everyone (hosted auth)
@@ -65,8 +69,9 @@ shows up.
 
 | Item | Status | Notes |
 |---|---|---|
-| Discover frames on the network | later | Instead of fixed IPs. Probe TCP 5555, identify Cozylas by `getprop` model and remember each by serial, so a new DHCP address is found again. mDNS doesn't help (see [cozyla-frame.md](cozyla-frame.md#finding-frames-on-a-network)). Could offer "Add this frame" on the dashboard. |
+| Discover frames on the network | idea | Probably not needed: people can find a frame's IP, and kiosk frames report theirs. If done: a button on Add frame that probes TCP 5555 across the subnet (worked out from the web UI's address, since the container can't see the LAN or MACs), identifies Cozylas by `getprop` model, marks already-added frames by serial, and offers the matching add flow. Kiosks close adb 2 minutes after power-on, so it only finds new frames. mDNS doesn't help (see [cozyla-frame.md](cozyla-frame.md#finding-frames-on-a-network)). Related: the agent could find the server over mDNS if its IP changes. |
 | Lock down Cozyla adb from the worker | idea | On each connect, add an `iptables` rule on the frame allowing only the worker. A backup to network isolation ([cozyla-frame.md](cozyla-frame.md#recommendations)). |
+| Samsung The Frame TVs | later | A `Frame` for The Frame's Art Mode: upload synced photos to the TV's art store, remove the ones that leave, pick what shows, and turn Art Mode on or off from the server. Uses the TV's local WebSocket API (port 8002, the art channel, as in the `samsungtvws` library), approved once on the TV. Unofficial, and it has changed between TV years, so needs testing on a real TV. |
 | Generic Android frames over adb | later | Most of `cozyla_adb` already applies; the folder and the app's library differ. |
 | Slideshow extras | idea | Clock or date overlay, quiet hours (dim or blank screen), place captions (shared albums strip GPS), transition choices. |
 | DLNA/UPnP media server | idea | Many TVs and frames can browse a DLNA server. The worker would serve the synced folder. |
