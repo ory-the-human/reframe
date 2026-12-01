@@ -12,7 +12,7 @@ from typing import Optional
 import qrcode
 import requests
 
-from . import agent, config, frames, snapshots, sources, sync
+from . import agent, backups, config, frames, sealed, snapshots, sources, sync
 from .frames import kiosk, registry
 from .sources import get_source, local, share_link
 from .sources.google_ambient.api import AmbientClient
@@ -435,6 +435,53 @@ def cmd_signout(cfg: config.Config, args: argparse.Namespace) -> None:
     print("Signed out.")
 
 
+def _print_step(step: str, pct: int) -> None:
+    print(f"  {step}")
+
+
+def cmd_backup(cfg: config.Config, args: argparse.Namespace) -> None:
+    try:
+        _backup(cfg, args)
+    except (backups.BackupError, sealed.WrongKey, sealed.Damaged) as e:
+        sys.exit(f"error: {e}")
+
+
+def _backup(cfg: config.Config, args: argparse.Namespace) -> None:
+    action = args.action or "list"
+    if action == "list":
+        found = backups.list_backups(cfg)
+        for b in found:
+            photos = f"{b['photo_count']} photos" if b.get("photos_included") else "no photos"
+            print(f"{b['id']:<18} {backups.when(b['created']):<34} {backups.KINDS.get(b['kind'], b['kind']):<17} "
+                  f"{photos:<14} {backups.size(b['bytes'])}")
+        print(f"{len(found)} backup{'' if len(found) == 1 else 's'} in {backups.folder(cfg)}" if found else "No backups yet; `reframe backup create` makes one.")
+    elif action == "create":
+        header = backups.run(cfg, "manual", _print_step)
+        print(f"Backed up: {header['id']}, {header['photo_count']} photos ({backups.size(header['photo_bytes'])}).")
+    elif action == "restore":
+        header = backups.check(cfg, args.source, args.key or "")
+        if not args.yes:
+            print(f"Restore the backup from {backups.when(header['created'])}? reframe first saves a backup of how "
+                  "things are now. Frames and albums added since then are removed; frames get their photos again at the next sync.")
+            if not header.get("photos_included"):
+                print("This backup doesn't have the photos of local albums; the photos on this server stay as they are.")
+            if input("Restore? [y/N] ").strip().lower() not in ("y", "yes"):
+                sys.exit("Not restored.")
+        result = backups.restore(cfg, args.source, args.key or "", _print_step)
+        print(f"Restored the backup from {backups.when(result['created'])}.")
+        if result["own_key_kept"]:
+            print("This server keeps its own backup key; `reframe backup key` shows it.")
+        print("The next sync copies the photos to the frames again; `reframe sync` does it now.")
+    elif action == "delete":
+        backups.delete(cfg, args.id)
+        print(f"Deleted {args.id}.")
+    elif action == "export":
+        print(f"Saved {backups.export(cfg, args.id, Path(args.file))}.")
+    elif action == "key":
+        backups.mark_key_saved(cfg)
+        print(backups.key(cfg))
+
+
 def cmd_web(cfg: config.Config, args: argparse.Namespace) -> None:
     from .web import serve
 
@@ -541,6 +588,22 @@ def main() -> None:
     p.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
     p.add_argument("--album", help="sync only this album (id or name) to the frames that show it")
     p.set_defaults(func=cmd_sync)
+
+    p = sub.add_parser("backup", help="list backups, back up now, restore, delete or export one, or show the key")
+    bsub = p.add_subparsers(dest="action")
+    bsub.add_parser("list", help="list backups (the default)")
+    bsub.add_parser("create", help="back up now")
+    bp = bsub.add_parser("restore", help="restore a backup: its id, or a downloaded backup file")
+    bp.add_argument("source", help="a backup id from `reframe backup list`, or a .tar file (under /data in Docker)")
+    bp.add_argument("--key", help="the backup key, if the backup was made on another server")
+    bp.add_argument("--yes", action="store_true", help="don't ask first")
+    bp = bsub.add_parser("delete", help="delete a backup")
+    bp.add_argument("id")
+    bp = bsub.add_parser("export", help="save a backup as one file, like Download in the web UI")
+    bp.add_argument("id")
+    bp.add_argument("file", help="file or folder to save it to")
+    bsub.add_parser("key", help="show the backup key")
+    p.set_defaults(func=cmd_backup)
 
     p = sub.add_parser("frame-check", help="connect to frames and print their details")
     p.add_argument("frame", nargs="?", help="frame name or id; default all")

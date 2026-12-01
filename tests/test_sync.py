@@ -220,7 +220,7 @@ class SyncTest(unittest.TestCase):
     def test_one_sync_at_a_time(self):
         self.frame("f")
         self.source.content = {"a": ["1"]}
-        with sync._exclusive(self.cfg):
+        with sync.exclusive(self.cfg):
             with self.assertRaises(sync.SyncBusy):
                 self.sync()
 

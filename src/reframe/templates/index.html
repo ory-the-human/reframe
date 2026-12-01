@@ -31,6 +31,7 @@
   {{ row(v.frame.name, v.subtitle, href=url_for('frame_edit', frame_id=v.frame.id), thumb=thumb("frame", v.frame.id, v.thumb), value=v.status[1], tone=v.status[0]) }}
   {% else %}
   {{ row("No frames yet", "Add each screen that should show photos") }}
+  {% if not nav.albums %}{{ row("Moving from another reframe server?", "Restore a backup in Settings", href=url_for('settings') ~ "#backups") }}{% endif %}
   {% endfor %}
 {% endcall %}
 {% call buttons() %}{{ button("Add frame…", href=url_for('frame_new')) }}{% endcall %}

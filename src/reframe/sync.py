@@ -88,11 +88,12 @@ def _db(cfg: Config) -> sqlite3.Connection:
 
 
 @contextmanager
-def _exclusive(cfg: Config) -> Iterator[None]:
-    """One sync at a time, also across processes (the web server and the CLI)."""
+def exclusive(cfg: Config, wait: bool = False) -> Iterator[None]:
+    """One sync at a time, also across processes (the web server and the CLI). A restore
+    waits for a running sync and keeps syncs out until it's done."""
     with open(cfg.data_dir / "sync.lock", "w") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SyncBusy("a sync is already running")
         yield
@@ -107,7 +108,7 @@ def file_name(item: MediaItem) -> str:
 def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log: Log = lambda s: None,
         album: Optional[str] = None) -> dict[str, Any]:
     """Sync every frame once, or only `album` on the frames that show it; returns the run's summary."""
-    with _exclusive(cfg):
+    with exclusive(cfg):
         db = _db(cfg)
         started = time.time()
         run_id = None

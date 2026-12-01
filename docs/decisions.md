@@ -178,3 +178,27 @@ it gives frames you bought a new picture and a new owner. It's short to type.
 
 - The agent's package id changed before its first release, so no installed
   agent needs migrating.
+
+## 9. Backups are encrypted, and list what they hold (2026-12-01)
+
+**Decision.** reframe backs up its data every night into `data/backups/`, always
+encrypted with a key it makes once and shows the owner (like Home Assistant). Files
+are sealed with AES-256-GCM in 1 MiB chunks (the STREAM construction, as in age),
+using `cryptography`. Photos of local albums are sealed once each into a shared
+store named by a keyed hash, and each backup lists the ones it had.
+
+**Why.** Photos and videos can be large, so files have to stream rather than load
+into memory; Fernet can't stream. Chunk numbers and a last-chunk flag in the nonce,
+with the header as associated data, catch edited, reordered or cut-off files. The
+keyed hash lets backups share photos without the store's names revealing which
+photos they are.
+
+**Consequences.**
+
+- Backups hold only an explicit list of paths (`backups.FILES`, `backups.DIRS`, the
+  sync state and local photos). A new file in the data folder isn't backed up until
+  it's added there. The key (`data/backup.key`) is never included.
+- A downloaded backup is a tar of the still-encrypted pieces, so it needs the key
+  to restore anywhere.
+- A restore makes the sync state match the files on the server, since the sync
+  trusts its state about what each frame holds.
