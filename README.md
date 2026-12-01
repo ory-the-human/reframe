@@ -170,19 +170,19 @@ the gear when there's something to update on the server.
 
 Your albums, frames and settings are kept in the data folder (`./data` or
 `/var/lib/reframe`). Keep it private: it holds your album links, the photos in
-local albums and your backup key. reframe backs it up by itself (see below).
+local albums and your backup key. reframe can back it up for you (see below).
 
 ## Back up and restore
 
-Every night at 3:00, reframe backs up its settings, frames, albums and sync
-state into `backups/` in the data folder. Settings → Backups sets how many it
-keeps:
+reframe can back up its settings, frames, albums and sync state every night at
+3:00, into `backups/` in the data folder. Automatic backups are off until you
+turn them on in Settings → Backups, which also sets how many are kept:
 
-- **7 daily, 4 weekly, 3 monthly** (the default): the last backup of each of the
-  last 7 days, plus the first of each of the last 4 weeks and 3 months.
+- **Off** (the default): no automatic backups. **Back up now** still works, and
+  existing backups are kept until you delete them.
+- **7 daily, 4 weekly, 3 monthly**: the last backup of each of the last 7 days,
+  plus the first of each of the last 4 weeks and 3 months.
 - **One of each**: one backup each for the day, the week and the month.
-- **Off**: no automatic backups. **Back up now** still works, and existing
-  backups are kept until you delete them.
 
 When you switch to fewer backups, the extra ones are deleted at the next backup.
 3:00 is the server's time zone, which is UTC in the container unless you set
