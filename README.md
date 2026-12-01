@@ -172,6 +172,26 @@ Your albums, frames and settings are kept in the data folder (`./data` or
 `/var/lib/reframe`). Back it up and keep it private: it holds your album links
 and the photos in local albums.
 
+## If the server's address changes
+
+Kiosk frames remember the address they reach the server at. To avoid this, give
+the server a fixed address in your router (a DHCP reservation). If it changes
+anyway:
+
+1. If the frames can't reach the server at the address you open the web UI
+   with, set Settings → "Address frames use to reach this server".
+2. Unplug each kiosk frame and plug it back in.
+3. Within 2 minutes, press **Update kiosk settings** on the frame's page. If the
+   frame's own address changed too, correct it on its page first.
+
+The frame keeps its albums, settings and photos, and **Restore the Cozyla app**
+still works.
+
+To move reframe to another machine, copy the data folder across first, then
+follow the same steps. Without the data folder you'd add each frame again, and
+reframe would no longer know how to restore it: you'd have to turn the Cozyla
+app back on yourself.
+
 ## Advanced
 
 ### Command line
