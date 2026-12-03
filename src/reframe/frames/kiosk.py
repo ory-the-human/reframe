@@ -1,10 +1,11 @@
-"""Turn a rooted Android frame (Cozyla) into a reframe kiosk, and back.
+"""Turn a rooted Android frame into a reframe kiosk, and back.
 
 Provisioning installs Webview Kiosk (open source, AGPL-3.0, from F-Droid), points
 it at the frame's slideshow, locks its settings with a generated password, makes
-it the home screen and disables the Cozyla app. It also installs the reframe
+it the home screen and disables the frame's own app. It also installs the reframe
 agent (docs/agent.md), which manages the frame from then on. What the frame looked
-like before is recorded, so deprovisioning puts it back exactly.
+like before is recorded, so deprovisioning puts it back exactly. What differs
+between models of frame is in their profile (profiles.py).
 """
 
 import base64
@@ -26,8 +27,10 @@ import requests
 
 from .. import updates
 from ..config import Config
+from . import profiles
 from .base import FrameError
 from .cozyla_adb import CozylaAdbFrame
+from .profiles import Profile
 
 KIOSK_PKG = "uk.nktnet.webviewkiosk"
 KIOSK_NAME = "Webview Kiosk"
@@ -37,17 +40,12 @@ KIOSK_APK_SHA256 = "65acc008255253d0dd0dbd9e0ed41b5af5416dd4cabd8bd77fc5d0a0816b
 KIOSK_PREFS_DIR = f"/data/data/{KIOSK_PKG}/shared_prefs"
 KIOSK_PREFS = f"{KIOSK_PREFS_DIR}/user_settings.xml"
 
-COZYLA_PKG = "com.cozyla.frame"
-
 AGENT_PKG = "app.reframe.agent"
 AGENT_VERSION = "0.4.4"
 # The published release of the agent (agent/release.sh writes these). AGENT_APK
 # overrides it with a local build (agent/build.sh).
 AGENT_APK_URL = "https://github.com/ory-the-human/reframe/releases/download/agent-v0.4.4/reframe-agent-0.4.4.apk"
 AGENT_APK_SHA256 = "d59fd3c6e750a8f881dbedc871574f024b63e1b9aac1d98f119371db7d766ffc"
-# Allwinner's BackgroundManagerService force-stops apps that aren't on this
-# comma-separated list (a system setting) soon after the screen goes off.
-KEEP_ALIVE_SETTING = "kill_background_services_list"
 
 Progress = Callable[[str, int], None]  # (what's happening, percent done)
 
@@ -55,7 +53,6 @@ Progress = Callable[[str, int], None]  # (what's happening, percent done)
 def _quiet(step: str, pct: int) -> None:
     pass
 
-RESTRICTIONS = "/data/system/users/0/package-restrictions.xml"
 TMP = "/data/local/tmp/reframe-kiosk.xml"
 
 
@@ -166,9 +163,10 @@ def set_prefs(xml: Optional[str], values: dict[str, Any]) -> str:
 
 
 class Kiosk:
-    def __init__(self, address: str):
+    def __init__(self, address: str, android: profiles.Android = profiles.ANDROID[profiles.DEFAULT_SDK]):
         self.address = address
         self.adb = CozylaAdbFrame(address)
+        self.android = android
 
     def sh(self, command: str, timeout: int = 60) -> str:
         return self.adb.shell(command, timeout=timeout)
@@ -176,6 +174,22 @@ class Kiosk:
     def require_root(self) -> None:
         if self.sh("id -u").strip() != "0":
             raise FrameError("provisioning needs a root adb shell (Cozyla frames have one)")
+
+    def getprop(self, name: str) -> str:
+        return self.sh(f"getprop {name}").strip()
+
+    def detect(self) -> Profile:
+        """The frame's profile from its model and Android version; also selects the Android version's commands."""
+        sdk = self.getprop("ro.build.version.sdk")
+        profile = profiles.detect(self.getprop("ro.product.model"), sdk, self.getprop("ro.product.manufacturer"),
+                                  self.getprop("ro.build.version.release"))
+        self.android = profiles.ANDROID[int(sdk)]
+        return profile
+
+    def adb_comes_back(self, profile: Profile) -> bool:
+        """Whether the firmware turns adb over Wi-Fi on again at power-on, as the profile says it does."""
+        rc = profile.adb_boot_rc
+        return bool(rc) and self.exists(rc) and profiles.rc_opens_adb(self.sh(f"cat {rc}"))
 
     def installed(self, pkg: str) -> bool:
         return f"package:{pkg}" in self.sh(f"pm list packages {pkg}").split()
@@ -194,7 +208,7 @@ class Kiosk:
 
     def focused(self) -> str:
         for line in self.sh("dumpsys activity activities").splitlines():
-            if "mFocusedActivity" in line:
+            if self.android.focus_marker in line:
                 return line
         return ""
 
@@ -209,9 +223,9 @@ class Kiosk:
     def wait_saved(self, pkg: str, disabled: bool, seconds: int = 30) -> None:
         """Android writes app on/off changes to disk about 10 s later; a reboot before
         that loses them. Wait until the change is on disk."""
-        marker = f'"{pkg}" enabled="2"'
+        marker = f'"{pkg}" {self.android.disabled_marker}'
         deadline = time.time() + seconds
-        while (marker in self.sh(f"cat {RESTRICTIONS}")) != disabled:
+        while (marker in self.sh(f"cat {self.android.restrictions}")) != disabled:
             if time.time() > deadline:
                 raise FrameError(f"Android didn't save {pkg} as {'disabled' if disabled else 'enabled'}")
             time.sleep(2)
@@ -288,14 +302,23 @@ def provision(
     k = Kiosk(address)
     try:
         k.require_root()
+        progress("Checking which frame this is", 8)
+        profile = k.detect()
+        # The agent closes adb after boot only where the firmware opens it again at power-on;
+        # anywhere else that would lock everyone out for good.
+        device = {"profile": profile.id, "android_sdk": k.android.sdk, "close_adb": k.adb_comes_back(profile)}
+        if not device["close_adb"]:
+            progress("The frame doesn't turn adb back on at power-on, so the agent will leave it open", 10)
 
         original: Optional[dict[str, Any]] = state.get("original")
         if original is None:
             progress("Recording how the frame is set up", 12)
-            cozyla = k.installed(COZYLA_PKG)
+            vendor = profile.vendor_pkg
+            installed = bool(vendor) and k.installed(vendor)
             original = {
-                "cozyla_installed": cozyla,
-                "cozyla_enabled": cozyla and k.enabled(COZYLA_PKG),
+                "vendor_pkg": vendor,
+                "vendor_installed": installed,
+                "vendor_enabled": installed and k.enabled(vendor),
                 "kiosk_installed": k.installed(KIOSK_PKG),
             }
             if original["kiosk_installed"] and k.exists(KIOSK_PREFS):
@@ -304,9 +327,11 @@ def provision(
                 backup.write_text(k.read_file(KIOSK_PREFS))
         if "agent_installed" not in original:
             # Also for kiosks set up before the agent existed.
-            original = {**original, "agent_installed": k.installed(AGENT_PKG), "keep_alive": k.setting(KEEP_ALIVE_SETTING)}
+            keep_alive = k.setting(profile.keep_alive_setting) if profile.keep_alive_setting else None
+            original = {**original, "agent_installed": k.installed(AGENT_PKG), "keep_alive": keep_alive}
         password = state.get("password") or secrets.token_urlsafe(12)
-        save({**state, "original": original, "password": password})
+        # Saved before the agent starts too: its first config says whether it may close adb.
+        save({**state, **device, "original": original, "password": password})
 
         if not k.installed(KIOSK_PKG):
             progress(f"Downloading {KIOSK_NAME}", 20)
@@ -334,18 +359,20 @@ def provision(
             progress("Installing the reframe agent", 70)
             k.adb.run("install", "-r", str(agent_apk(cfg)), timeout=300)
         progress("Starting the reframe agent", 73)
-        keep = [p for p in (original["keep_alive"] or "").split(",") if p]
-        keep += [p for p in (AGENT_PKG, KIOSK_PKG) if p not in keep]
-        k.set_setting(KEEP_ALIVE_SETTING, ",".join(keep))
+        if profile.keep_alive_setting:
+            keep = [p for p in (original["keep_alive"] or "").split(",") if p]
+            keep += [p for p in (AGENT_PKG, KIOSK_PKG) if p not in keep]
+            k.set_setting(profile.keep_alive_setting, ",".join(keep))
         k.set_clock()
         k.start_agent(server, agent_key)
 
-        # The kiosk is a home screen as soon as it's installed; turning Cozyla off leaves it the only one.
-        if original["cozyla_installed"] and k.enabled(COZYLA_PKG):
-            progress("Turning off the Cozyla app", 76)
-            k.sh(f"pm disable {COZYLA_PKG}")
+        # The kiosk is a home screen as soon as it's installed; turning the vendor app off leaves it the only one.
+        vendor, vendor_installed, _ = profiles.vendor_state(original)
+        if vendor and vendor_installed and k.enabled(vendor):
+            progress(f"Turning off {profile.vendor_app}", 76)
+            k.sh(f"pm disable {vendor}")
             progress("Waiting for Android to save the change", 82)
-            k.wait_saved(COZYLA_PKG, disabled=True)
+            k.wait_saved(vendor, disabled=True)
         progress("Opening the slideshow", 94)
         k.home()
         if not k.wait_focused(KIOSK_PKG):
@@ -354,6 +381,7 @@ def provision(
             raise FrameError("the reframe agent didn't start")
 
         return {
+            **device,
             "original": original,
             "password": password,
             "app": KIOSK_NAME,
@@ -371,24 +399,28 @@ def deprovision(cfg: Config, frame_id: str, address: str, state: dict[str, Any],
     original = state.get("original")
     if not original:
         raise FrameError("this frame has no record of its original state, so it can't be restored automatically")
+    profile = profiles.for_frame(state)
+    vendor, vendor_installed, vendor_enabled = profiles.vendor_state(original)
+    vendor_back = bool(vendor) and vendor_installed and vendor_enabled
     progress("Connecting to the frame", 5)
-    k = Kiosk(address)
+    k = Kiosk(address, profiles.android(state))
     try:
         k.require_root()
 
-        # The agent goes first, so its watchdog doesn't turn the Cozyla app off again.
+        # The agent goes first, so its watchdog doesn't turn the vendor app off again.
         if "agent_installed" in original:
             if not original["agent_installed"] and k.installed(AGENT_PKG):
                 progress("Removing the reframe agent", 12)
                 k.adb.run("uninstall", AGENT_PKG, timeout=120)
-            k.set_setting(KEEP_ALIVE_SETTING, original["keep_alive"])
+            if profile.keep_alive_setting:
+                k.set_setting(profile.keep_alive_setting, original["keep_alive"])
 
-        # Cozyla becomes a home screen again before the kiosk stops being one.
-        if original["cozyla_installed"] and original["cozyla_enabled"]:
-            progress("Turning the Cozyla app back on", 20)
-            k.sh(f"pm enable {COZYLA_PKG}")
+        # The vendor app becomes a home screen again before the kiosk stops being one.
+        if vendor_back:
+            progress(f"Turning {profile.vendor_app} back on", 20)
+            k.sh(f"pm enable {vendor}")
             progress("Waiting for Android to save the change", 35)
-            k.wait_saved(COZYLA_PKG, disabled=False)
+            k.wait_saved(vendor, disabled=False)
         if original["kiosk_installed"]:
             progress(f"Restoring {KIOSK_NAME}'s own settings", 60)
             k.sh(f"am force-stop {KIOSK_PKG}")
@@ -401,10 +433,10 @@ def deprovision(cfg: Config, frame_id: str, address: str, state: dict[str, Any],
             progress(f"Removing {KIOSK_NAME}", 60)
             k.adb.run("uninstall", KIOSK_PKG, timeout=120)
         # Home only once a single home screen is left, or Android asks which one to use.
-        progress("Opening the Cozyla app", 85)
+        progress(f"Opening {profile.vendor_app}" if vendor_back else "Going to the home screen", 85)
         k.home()
-        if original["cozyla_installed"] and original["cozyla_enabled"] and not k.wait_focused(COZYLA_PKG):
-            raise FrameError(f"the Cozyla app didn't come back to the front; the screen shows: {k.focused().strip()}")
+        if vendor_back and not k.wait_focused(vendor):
+            raise FrameError(f"{profile.vendor_app} didn't come back to the front; the screen shows: {k.focused().strip()}")
         _backup_file(cfg, frame_id).unlink(missing_ok=True)
     finally:
         k.adb.close()

@@ -13,7 +13,8 @@ import qrcode
 import requests
 
 from . import agent, backups, config, frames, sealed, snapshots, sources, sync
-from .frames import kiosk, registry
+from .frames import kiosk, profiles, registry
+from .frames.cozyla_adb import NEEDS_KIOSK
 from .sources import get_source, local, share_link
 from .sources.google_ambient.api import AmbientClient
 from .sources.google_ambient.auth import TokenStore
@@ -140,11 +141,13 @@ def cmd_frames(cfg: config.Config, args: argparse.Namespace) -> None:
     if args.action == "add":
         fields = {"address": args.address or "", "folder": args.folder or ""}
         fields["albums"] = [{"id": a, "name": a} for a in args.album or []]
-        if args.kiosk and not (args.url or cfg.public_url):
+        # A Cozyla frame only shows photos as a kiosk, so adding one sets it up.
+        kiosk_setup = args.type == "cozyla_adb"
+        if kiosk_setup and not (args.url or cfg.public_url):
             sys.exit("Give the server's address as frames see it: --url http://192.168.1.10:1992 (or set PUBLIC_URL).")
         frame = registry.add(cfg, args.name, args.type, **fields)
         print(f"Added {frame.name} ({frame.id}).")
-        if args.kiosk:
+        if kiosk_setup:
             cmd_kiosk(cfg, argparse.Namespace(frame=frame.id, action="setup", url=args.url))
         return
     if args.action == "remove":
@@ -163,7 +166,7 @@ def cmd_frames(cfg: config.Config, args: argparse.Namespace) -> None:
         print("No frames yet; add one with `reframe frames add NAME --type ...`.")
     for f in all_frames:
         albums = ", ".join(a["name"] for a in f.albums) or "all albums"
-        kind = f"{f.kind} (kiosk)" if f.is_kiosk else f.kind
+        kind = f"{f.kind} (kiosk)" if f.is_kiosk else (f"{f.kind} (no kiosk)" if f.needs_kiosk else f.kind)
         print(f"{f.id}  {f.name:<20} {kind:<19} {f.target:<28} {albums}")
 
 
@@ -227,8 +230,12 @@ def _show_frame(cfg: config.Config, f: registry.FrameConfig) -> None:
         print(f"{'room light':>12}: {dark}{own['dark'] or own['dark_lux'] or own['dark_seconds']}")
         print(f"{'kiosk':>12}: {f.kiosk.get('app')} {f.kiosk.get('app_version')}, plays {f.kiosk.get('start_url')}")
         print(f"{'':>12}  password: `reframe kiosk show {shlex.quote(f.name)}`")
+        if f.kiosk.get("close_adb") is False:
+            print(f"{'':>12}  adb: left open (the frame doesn't turn it back on at power-on)")
     elif f.kiosk:
-        print(f"{'kiosk':>12}: setup didn't finish; run `reframe kiosk setup` or `restore`")
+        print(f"{'kiosk':>12}: setup didn't finish, so it gets no photos; run `reframe kiosk setup` or `restore`")
+    elif f.needs_kiosk:
+        print(f"{'kiosk':>12}: {NEEDS_KIOSK}")
     if f.agent_key:
         print(f"{'agent':>12}: {_health_line(agent.health(cfg, f))}")
 
@@ -356,7 +363,7 @@ def cmd_sync(cfg: config.Config, args: argparse.Namespace) -> None:
     if args.dry_run:
         print("\nDry run: nothing changed.")
     for f in summary["frames"]:
-        print(f"== {f['frame']}" + (f": {f['error']}" if f["error"] else ""))
+        print(f"== {f['frame']}" + (f": {f['error']}" if f["error"] else "") + (f": {f['note']}" if f.get("note") else ""))
         for a in f["albums"]:
             parts = [f"+{a['added']}", f"-{a['removed']}", f"{a['kept']} kept"]
             if a["waiting"]:
@@ -373,7 +380,7 @@ def _print_progress(step: str, pct: int) -> None:
 def cmd_kiosk(cfg: config.Config, args: argparse.Namespace) -> None:
     f = registry.find(frames.load_all(cfg), args.frame)
     if f.kind != "cozyla_adb":
-        sys.exit(f"{f.name} isn't a Cozyla frame over adb.")
+        sys.exit(f"{f.name} isn't a Cozyla frame (type cozyla_adb).")
 
     def save(state: dict) -> None:
         f.kiosk = state
@@ -389,10 +396,11 @@ def cmd_kiosk(cfg: config.Config, args: argparse.Namespace) -> None:
         save(kiosk.provision(cfg, f.id, f.address, base, f.key, agent.ensure_key(cfg, f), f.kiosk, save, _print_progress))
         print(f"Done. The frame plays {f.kiosk['start_url']}")
     elif args.action == "restore":
+        back_to = profiles.PROFILES.get(f.kiosk.get("profile"), profiles.DEFAULT).back_to
         print(f"Restoring {f.name} to how it was...")
         kiosk.deprovision(cfg, f.id, f.address, f.kiosk, _print_progress)
         save({})
-        print("Done.")
+        print(f"Done. It's back to {back_to}.")
     if args.action in ("setup", "show"):
         if f.kiosk:
             print(f"Kiosk settings password: {f.kiosk.get('password')}")
@@ -522,11 +530,12 @@ def main() -> None:
     fp = fsub.add_parser("add", help="add a frame")
     fp.add_argument("name")
     fp.add_argument("--type", required=True, choices=list(registry.KINDS))
-    fp.add_argument("--address", help="cozyla_adb: host:port")
+    fp.add_argument("--address", help="cozyla_adb: host:port; the frame is set up as a kiosk (like `reframe kiosk setup`)")
     fp.add_argument("--folder", help="folder: path inside the container")
     fp.add_argument("--album", action="append", metavar="ID", help="album id to show (repeat); default all")
-    fp.add_argument("--kiosk", action="store_true", help="cozyla_adb: also set it up as a kiosk (like `reframe kiosk setup`)")
-    fp.add_argument("--url", help="with --kiosk: this server's address as frames see it")
+    # Kept so older scripts still work: cozyla_adb frames are always set up as kiosks.
+    fp.add_argument("--kiosk", action="store_true", help=argparse.SUPPRESS)
+    fp.add_argument("--url", help="cozyla_adb: this server's address as frames see it (for its kiosk setup)")
     fp = fsub.add_parser("remove", help="remove a frame")
     fp.add_argument("name", help="frame name or id")
     fp = fsub.add_parser("show", help="a frame's details, slideshow link and kiosk state")
@@ -557,7 +566,7 @@ def main() -> None:
     p.add_argument("--forget-device", action="store_true", help="also remove the device from Google Photos")
     p.set_defaults(func=cmd_signout)
 
-    p = sub.add_parser("kiosk", help="set up a Cozyla frame as a reframe kiosk, or restore it")
+    p = sub.add_parser("kiosk", help="set up a Cozyla frame (cozyla_adb) as a reframe kiosk, or restore it")
     p.add_argument("action", choices=["setup", "restore", "show"])
     p.add_argument("frame", help="frame name or id")
     p.add_argument("--url", help="setup: this server's address as frames see it, e.g. http://192.168.1.10:1992")

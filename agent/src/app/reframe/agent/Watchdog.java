@@ -14,27 +14,28 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Keeps the frame the way reframe set it up: the Cozyla app off, the agent and kiosk
+ * Keeps the frame the way reframe set it up: the vendor app off, the agent and kiosk
  * on the background manager's allow list, the kiosk's settings as the server wrote
- * them, the kiosk in front, the slideshow running, and adb answering, and only open just after power-on. Each check
- * runs about every 30 s on the watchdog's own thread; whatever it fixes goes into the next report.
+ * them, the kiosk in front, the slideshow running, and adb answering, and only open just after power-on
+ * (where the server says the firmware opens it again at boot). Each check runs about every 30 s on the
+ * watchdog's own thread; whatever it fixes goes into the next report. Commands that differ between
+ * Android versions are in AndroidVersion.
  */
 final class Watchdog {
     static final long CHECK_MS = 30 * 1000;
     static final long SETTINGS_GRACE_MS = 2 * 60 * 1000;  // setup rewrites them too
     static final long FRONT_GRACE_MS = 5 * 60 * 1000;     // time for someone using Android's settings
-    private static final String KEEP_ALIVE = "kill_background_services_list";
+    // Allwinner's; servers before reframe 0.1.8 don't send keep_alive_setting, and all their frames are Cozylas.
+    static final String DEFAULT_KEEP_ALIVE = "kill_background_services_list";
     private static final int ADB_TIMEOUT_MS = 5 * 1000;
     static final long ADB_OPEN_MS = 2 * 60 * 1000;  // after power-on, for recovery
     static final long STALL_MS = 60 * 1000;          // the slideshow polls every 2 s
@@ -43,6 +44,7 @@ final class Watchdog {
     static final long HEALTHY_RESET_MS = 24 * 60 * 60 * 1000L;
     private static final long HOUR_MS = 60 * 60 * 1000L;
     private static final int CRASH_CHARS = 1500;
+    private static final AndroidVersion ANDROID = AndroidVersion.CURRENT;
     private static final String REBOOTS = "watchdog_reboots";
 
     interface Host {
@@ -82,14 +84,24 @@ final class Watchdog {
         long now = SystemClock.elapsedRealtime();
         JSONObject kiosk = config.optJSONObject("kiosk");
         keepDisabled(config.optJSONArray("keep_disabled"));
-        keepAlive(kiosk == null ? null : kiosk.optString("package", null));
+        keepAlive(keepAliveSetting(config), kiosk == null ? null : kiosk.optString("package", null));
         if (kiosk != null) {
             boolean settingsOk = kioskSettings(kiosk, now);
-            String front = host.screenOn() ? Stats.foreground() : null;
+            String front = host.screenOn() ? ANDROID.foreground() : null;
             kioskInFront(kiosk.optString("package"), front, now);
             slideshow(kiosk, settingsOk, front, SystemClock.elapsedRealtime());
         }
-        adb();
+        // Older servers don't say; they only set up frames that reopen adb at boot.
+        adb(config.optBoolean("close_adb", true));
+    }
+
+    /** The firmware's keep-alive setting from the config, the Cozyla's if it doesn't say, or null for none. */
+    static String keepAliveSetting(JSONObject config) {
+        if (!config.has("keep_alive_setting")) return DEFAULT_KEEP_ALIVE;
+        if (config.isNull("keep_alive_setting")) return null;
+        String name = config.optString("keep_alive_setting");
+        // It goes into a shell command.
+        return name.matches("[A-Za-z0-9_.]+") ? name : null;
     }
 
     private void keepDisabled(JSONArray packages) {
@@ -103,8 +115,9 @@ final class Watchdog {
         }
     }
 
-    private void keepAlive(String kioskPkg) {
-        String current = Root.run("settings get system " + KEEP_ALIVE);
+    private void keepAlive(String setting, String kioskPkg) {
+        if (setting == null) return;
+        String current = Root.run("settings get system " + setting);
         if (current == null) return;
         current = current.trim();
         List<String> keep = new ArrayList<>();
@@ -117,7 +130,7 @@ final class Watchdog {
         }
         if (missing.isEmpty()) return;
         keep.addAll(missing);
-        if (Root.run("settings put system " + KEEP_ALIVE + " " + join(keep)) != null) {
+        if (Root.run("settings put system " + setting + " " + join(keep)) != null) {
             host.fixed("Put " + join(missing) + " back on the frame's background allow list");
         }
     }
@@ -240,7 +253,7 @@ final class Watchdog {
         } catch (Exception e) {
             Log.w(AgentService.TAG, "screenshot failed: " + e);
         }
-        String crash = lastCrash();
+        String crash = ANDROID.lastCrash(CRASH_CHARS);
         Root.run("am force-stop " + pkg);
         Root.run("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
         stalledAt = restartedAt = SystemClock.elapsedRealtime();
@@ -262,38 +275,18 @@ final class Watchdog {
         return Math.min(a, 24) * HOUR_MS;
     }
 
-    /** The newest app crash in Android's dropbox from the last hour, trimmed, or null. */
-    private static String lastCrash() {
-        String out = Root.run("dumpsys dropbox --print data_app_crash");
-        if (out == null) return null;
-        // Entries start after a line of "=", with "2026-12-02 10:00:00 data_app_crash (text, 123 bytes)".
-        int at = out.lastIndexOf("========================================");
-        if (at < 0) return null;
-        String entry = out.substring(at).replaceFirst("^=+\\s*", "").trim();
-        if (!entry.contains("data_app_crash")) return null;
-        try {
-            long when = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).parse(entry.substring(0, 19)).getTime();
-            if (Math.abs(System.currentTimeMillis() - when) > HOUR_MS) return null;
-        } catch (Exception ignored) {
-        }
-        return entry.length() > CRASH_CHARS ? entry.substring(0, CRASH_CHARS) + "\u2026" : entry;
-    }
-
     /**
      * The frames' adbd serves one connection at a time and leaves the others waiting,
      * unanswered. When the one it serves dies without closing (Wi-Fi drops), every new
      * one waits forever: adb says "device offline" until a power cycle. Restarting
      * adbd fixes that. A connection still waiting with the same unread bytes on two
      * checks in a row is stuck; with no connection at all, adbd has to answer one itself.
+     * `close` says whether the firmware opens adb again at power-on, so closing it is safe.
      */
-    private void adb() {
-        String port = Root.run("getprop service.adb.tcp.port");
-        int p;
-        try {
-            p = Integer.parseInt(port == null ? "" : port.trim());
-        } catch (NumberFormatException e) {
-            return;  // adb isn't on the network
-        }
+    private void adb(boolean close) {
+        Integer port = ANDROID.adbPort();
+        if (port == null) return;  // adb isn't on the network, or this Android version is unknown
+        int p = port;
         if (p <= 0) {
             adbState = "off";
             return;
@@ -301,10 +294,10 @@ final class Watchdog {
         Set<String> waiting = new HashSet<>();
         int open = adbConnections(p, waiting);
         adbState = open > 0 ? "connected" : "on";
-        if (open == 0 && SystemClock.elapsedRealtime() >= ADB_OPEN_MS) {
-            // Root adb with no password is open to the whole network. init.sun8i.rc
-            // opens it again at the next power-on, so power-cycling is the way back in.
-            if (Root.run("setprop service.adb.tcp.port -1; stop adbd; start adbd") != null) {
+        if (close && open == 0 && SystemClock.elapsedRealtime() >= ADB_OPEN_MS) {
+            // Root adb with no password is open to the whole network. The firmware (on the
+            // Cozyla, init.sun8i.rc) opens it again at the next power-on, so power-cycling is the way back in.
+            if (ANDROID.closeAdb()) {
                 Log.i(AgentService.TAG, "closed network adb until the next power-on");
                 adbState = "off";
             }
@@ -327,7 +320,7 @@ final class Watchdog {
         if (!stuck) return;
         adbFailures = 0;
         adbWaiting.clear();
-        Root.run("stop adbd; start adbd");
+        ANDROID.restartAdb();
         host.fixed("Restarted adb (it had stopped answering)");
     }
 

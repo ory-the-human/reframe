@@ -17,7 +17,7 @@ from ..store import read_json, write_json
 from .base import FrameError
 
 KINDS = {
-    "cozyla_adb": "Cozyla frame over adb (Wi-Fi)",
+    "cozyla_adb": "Cozyla frame (a kiosk, set up over adb)",
     "folder": "Folder or mounted share",
     "web": "Browser slideshow (any kiosk or web view)",
 }
@@ -36,8 +36,8 @@ class FrameConfig:
     albums: list[dict[str, str]] = field(default_factory=list)
     # Overrides of the frame setting defaults (config.FRAME_SETTINGS), by key.
     display: dict[str, str] = field(default_factory=dict)
-    # cozyla_adb provisioned as a kiosk (frames/kiosk.py): the kiosk settings
-    # password, the original state to restore, etc. Empty when not provisioned.
+    # cozyla_adb provisioned as a kiosk (frames/kiosk.py): its profile, the kiosk
+    # settings password, the original state to restore, etc. Empty when not provisioned.
     kiosk: dict[str, Any] = field(default_factory=dict)
     # The secret the agent app on a kiosk frame uses to call this server (agent.py).
     agent_key: str = ""
@@ -45,6 +45,11 @@ class FrameConfig:
     @property
     def is_kiosk(self) -> bool:
         return bool(self.kiosk.get("provisioned_at"))
+
+    @property
+    def needs_kiosk(self) -> bool:
+        """A cozyla_adb frame only gets photos as a kiosk; until then the sync skips it."""
+        return self.kind == "cozyla_adb" and not self.is_kiosk
 
     @property
     def shows_slideshow(self) -> bool:

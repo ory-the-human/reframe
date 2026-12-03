@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .config import Config
-from .frames import registry
-from .frames.kiosk import COZYLA_PKG, KIOSK_PKG, agent_release, kiosk_settings
+from .frames import profiles, registry
+from .frames.kiosk import KIOSK_PKG, agent_release, kiosk_settings
 from .store import read_json, write_json
 
 API_VERSION = 1
@@ -54,6 +54,7 @@ def update_target(cfg: Config) -> dict[str, str]:
 
 def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
     """What the agent on this frame should do. `version` changes whenever the rest does."""
+    profile = profiles.for_frame(frame.kiosk)
     body: dict[str, Any] = {
         "api": API_VERSION,
         "frame": {"id": frame.id, "name": frame.name},
@@ -61,6 +62,9 @@ def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
         "report_seconds": REPORT_SECONDS,
         "kiosk": None,
         "keep_disabled": [],
+        # Agents before 0.4.5 don't read these and act as for a Cozyla.
+        "keep_alive_setting": profile.keep_alive_setting,
+        "close_adb": profiles.closes_adb(frame.kiosk),
         "agent": update_target(cfg),
     }
     if frame.is_kiosk:
@@ -70,8 +74,9 @@ def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
         # password isn't needed for that.
         settings.pop("device.custom_auth_password")
         body["kiosk"] = {"package": KIOSK_PKG, "home_url": start_url, "settings": settings}
-        if frame.kiosk.get("original", {}).get("cozyla_installed"):
-            body["keep_disabled"] = [COZYLA_PKG]
+        vendor, installed, _ = profiles.vendor_state(frame.kiosk.get("original", {}))
+        if vendor and installed:
+            body["keep_disabled"] = [vendor]
     body["version"] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:12]
     return body
 
