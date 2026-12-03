@@ -87,5 +87,4 @@ shows up.
 | Language for the auth broker | Go, Python | Go: one small binary, cheap to run. |
 | Rewrite the worker in Go too? | Keep Python; rewrite in Go | Keep Python until the worker settles. Revisit if the HA add-on image size or memory on small devices becomes a problem. |
 | Where to host the broker | Fly.io, AWS serverless, VPS | Fly.io: simplest and about $3/month. |
-| License | MIT, Apache-2.0, AGPL | Undecided. AGPL keeps hosted forks of the broker open. |
 | First non-Google source | Share link, Immich | Share link, built first. Immich stays an option for later. |

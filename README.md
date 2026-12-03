@@ -303,3 +303,23 @@ While the OAuth app is in testing, Google's sign-in expires after 7 days.
 To build from source, run the tests, or work on reframe, see
 [docs/development.md](docs/development.md). To add support for another brand
 of frame, see [docs/adding-frames.md](docs/adding-frames.md).
+
+## License
+
+reframe is under the [MIT license](LICENSE).
+
+The Docker image also contains other software under its own licenses: Debian
+packages (including `adb`), Python and the Python packages reframe depends on, and
+a static build of [ffmpeg](https://ffmpeg.org/) (GPL-3.0-or-later) from
+[static-ffmpeg](https://github.com/wader/static-ffmpeg) 7.1. Its build script is
+in that repository, and `/usr/local/share/doc/ffmpeg/versions.json` in the image
+lists the source versions it was built from. Debian packages' sources are at
+[sources.debian.org](https://sources.debian.org/) and
+[snapshot.debian.org](https://snapshot.debian.org/).
+
+On kiosk frames, reframe installs [Webview Kiosk](https://github.com/nktnet1/webview-kiosk)
+(AGPL-3.0-or-later), downloaded from F-Droid.
+
+reframe isn't affiliated with or endorsed by Cozyla, Google, Immich, Samsung or
+Home Assistant. Their names are used only to say what reframe works with, and
+are trademarks of their owners.
