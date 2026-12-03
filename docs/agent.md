@@ -24,8 +24,9 @@ To release:
    the tag matches `versionName`, builds and signs the APK, publishes the GitHub
    release with `reframe-agent-<version>.apk` (notes: `sha256: …` and
    `min_server: …`) and opens the PR "Pin agent release
-   <version>", which updates the three `AGENT_*` pins in `kiosk.py`.
-3. Review and merge that PR. That is what makes frames update by default; servers
+   <version>", which updates the three `AGENT_*` pins in `kiosk.py`. It then starts
+   the `Tests` workflow on that PR, since a PR opened by a workflow doesn't start it.
+3. Review and merge that PR once the tests pass. That is what makes frames update by default; servers
    can also take a release before their pin does (see Updates).
 
 Fallback without CI: `agent/release.sh` builds the release and writes the pins into
