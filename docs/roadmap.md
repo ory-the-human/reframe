@@ -25,7 +25,7 @@ scheduled), **idea** (worth recording, undecided).
 | Video conversion extras | later | Cap at 30 fps if the frame stutters at 60; HDR tone mapping (`zscale` + `tonemap`); stop re-downloading files ffmpeg can't read (now retried every sync). Share links don't need these: Google's copy is SDR and at most 30 fps. |
 | MQTT for frames | later | When a broker is configured, every change reaches frames over MQTT at once: config, display settings, page and agent updates, screenshot and reboot requests, reports back. Without one, the polling we have now stays. Webview Kiosk speaks MQTT too (with Home Assistant discovery), so it could reload or navigate without the agent. |
 | Unattended on the NAS | done | Published image (`v*` tags, amd64 and arm64) and a NixOS module ([deploy/nixos/reframe.nix](../deploy/nixos/reframe.nix)); the server syncs every `SYNC_MINUTES`. |
-| Backups | now | Daily, encrypted, in the data folder: 7 daily, 4 weekly, 3 monthly (or one of each, or off). Linked albums as records only; local album photos optional, each stored once. Restore and download in Settings or with `reframe backup`. |
+| Backups | done | Daily, encrypted, in the data folder: 7 daily, 4 weekly, 3 monthly (or one of each, or off). Linked albums as records only; local album photos optional, each stored once. Restore and download in Settings or with `reframe backup`. |
 | Copy backups off the machine | later | Backups live on the same disk as the data, so a disk failure loses both. Until then, download one now and then. Options: a second folder (another disk or a network share), or an S3-compatible bucket. |
 | Alerts | later | Sync failures, an album link that stops working, a frame that stops reporting, runs hot or fills up. Leaning ntfy (one URL setting); email the alternative. |
 | Several frames per worker | done | Each with its own type, albums and display settings ([decisions.md](decisions.md), entry 5). |
@@ -34,6 +34,7 @@ scheduled), **idea** (worth recording, undecided).
 | Per-album sync | done | Sync now on an album's page, and an automatic sync of just that album a minute or two after it's added, turned on for a frame, or changed. |
 | Login page | done | Password only, with a 30-day session; basic auth still works for scripts. |
 | Update check and agent updates | done | Daily check of GitHub releases (can be turned off), shown on the General page and as an arrow on kiosk frames. Agent releases name the oldest server they work with; the owner approves each one, or turns on automatic agent updates. The pinned agent stays the floor for new frames. |
+| Recovery after a power loss | done | The kiosk shows a waiting page until the agent's slideshow answers. The agent restarts a kiosk whose slideshow stops asking for anything for a minute, with a screenshot and any crash on the frame's page, and reboots the frame if that doesn't help, at most once per 1, 1, 2, 3, 5 … hours (agent 0.4.4). |
 | Date taken caption | done | Each photo's date at its bottom (`display_date`). Shown in the time zone where it was taken. |
 
 ## Google Photos for everyone (hosted auth)

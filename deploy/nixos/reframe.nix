@@ -11,7 +11,7 @@
 # Everything else is set in the web UI. To update, change `version` and rebuild.
 { config, pkgs, ... }:
 let
-  version = "0.1.6";
+  version = "0.1.7";
   backend = config.virtualisation.oci-containers.backend;
 in
 {
