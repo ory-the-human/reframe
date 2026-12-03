@@ -74,19 +74,9 @@ final class Stats {
         report.put("uptime_seconds", SystemClock.elapsedRealtime() / 1000);
     }
 
-    /** The app on screen, e.g. uk.nktnet.webviewkiosk, or null. */
+    /** The app on screen, e.g. uk.nktnet.webviewkiosk, or null (also on Android versions the agent doesn't know). */
     static String foreground() {
-        // Filtered here rather than with grep: the frame's grep crashes as it exits.
-        String out = Root.run("dumpsys activity activities");
-        if (out == null) return null;
-        for (String line : out.split("\n")) {
-            if (!line.contains("mFocusedActivity")) continue;
-            for (String word : line.trim().split("\\s+")) {
-                int slash = word.indexOf('/');
-                if (slash > 0) return word.substring(0, slash);
-            }
-        }
-        return null;
+        return AndroidVersion.CURRENT.foreground();
     }
 
     static String readFile(File file) {

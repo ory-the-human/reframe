@@ -44,8 +44,8 @@ when `$AGENT_KEYSTORE` is unset, so a missing key in CI fails the build.
 - **Screen:** turns the screen off and on following the frame's schedule and the
   room light (below), on the frame itself, also while the server is off.
 - **Watchdog:** checks every 30 s, on its own thread, and puts back:
-  - the packages in `keep_disabled` (the Cozyla app), if they're turned on;
-  - the agent and the kiosk on the firmware's keep-alive list;
+  - the packages in `keep_disabled` (the frame's own app, on a Cozyla `com.cozyla.frame`), if they're turned on;
+  - the agent and the kiosk on the firmware's keep-alive list (`keep_alive_setting`);
   - the kiosk's settings file, when a value differs from `kiosk.settings` for
     2 minutes (setup rewrites it too). It stops the kiosk, rewrites only those
     values (the password and anything else stay) and opens it again;
@@ -54,12 +54,20 @@ when `$AGENT_KEYSTORE` is unset, so a missing key in CI fails the build.
   - the slideshow running (from agent 0.4.4), below;
   - adb, by restarting adbd when it's stuck (below);
   - adb closed: 2 minutes after power-on, once nothing is connected, it turns
-    network adb off (`setprop service.adb.tcp.port -1` and restarts adbd).
-    The frame's `/init.sun8i.rc` sets the port to 5555 at every boot, so
-    power-cycling opens it again for the next 2 minutes, whatever the agent does;
-    it stays open while someone is connected. The server disconnects after each
-    adb job so it doesn't hold it open. Reports say whether adb is on, in use or
-    off.
+    network adb off (`setprop service.adb.tcp.port -1` and restarts adbd), when
+    the config's `close_adb` allows it. The Cozyla's `/init.sun8i.rc` sets the
+    port to 5555 at every boot, so power-cycling opens it again for the next
+    2 minutes, whatever the agent does; it stays open while someone is connected.
+    Kiosk setup checks for that line and sends `close_adb: false` when it can't
+    find it, so a frame that doesn't reopen adb at boot isn't locked out. The
+    server disconnects after each adb job so it doesn't hold it open. Reports say
+    whether adb is on, in use or off.
+
+  Each check that depends on the Android version (the app in front, the latest
+  crash, adb's port, closing and restarting adbd) lives in `AndroidVersion.java`,
+  chosen by `Build.VERSION.SDK_INT`. Only Android 6 (SDK 23) is implemented; on
+  any other version those checks answer "unknown" and the watchdog leaves them
+  alone.
 
   Each fix goes into the next report. Tested by breaking each one on the frame.
 - **Clock:** sets the frame's clock from the server's, since nothing else does on
@@ -124,6 +132,8 @@ testing by hand). A wrong or missing key gets `401`.
     "settings": {"web_content.home_url": "…", "device.keep_screen_on": true}
   },
   "keep_disabled": ["com.cozyla.frame"],
+  "keep_alive_setting": "kill_background_services_list",
+  "close_adb": true,
   "version": "e92e139b02e6"
 }
 ```
@@ -135,6 +145,17 @@ testing by hand). A wrong or missing key gets `401`.
   screen stays off whatever the light. A touch turns it on for 5 minutes at any time.
 - `kiosk.settings` are the kiosk's `shared_prefs/user_settings.xml` keys and values
   (without its password); `kiosk` is `null` when the frame isn't a kiosk.
+- `keep_disabled`, `keep_alive_setting` and `close_adb` come from the frame's
+  profile and what setup found on it (`src/reframe/frames/profiles.py`):
+  - `keep_alive_setting`: the Android system setting the firmware reads as a
+    comma-separated list of apps not to kill in the background (Allwinner's
+    `kill_background_services_list` on the Cozyla), or `null` for none.
+  - `close_adb`: whether the agent may turn network adb off 2 minutes after
+    power-on. `false` when setup couldn't confirm the firmware opens it again at
+    boot.
+  - Servers before 0.1.8 don't send these two; the agent then uses the Cozyla's
+    values (the setting above, and closing adb), so any agent works with any
+    server.
 - The agent keeps the last config it got and uses it while the server is down.
 
 ### `POST /agent/v1/report`

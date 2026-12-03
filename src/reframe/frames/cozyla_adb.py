@@ -1,16 +1,17 @@
-"""Cozyla frame (or any rooted Android frame) over adb on Wi-Fi.
+"""A rooted Android frame (Cozyla) over adb on Wi-Fi.
 
-Files go to a folder on /sdcard. Making them show up inside the Cozyla app
-(ItemEntry rows) is PLAN.md phase 3.
+adb is how kiosk setup and restore reach the frame (kiosk.py). Photos never go
+over it: a `cozyla_adb` frame shows them once it's set up as a kiosk, which plays
+this server's slideshow. Pushing them into the Cozyla app didn't work, since its
+cloud sync deletes them (docs/cozyla-frame.md), so that mode was removed.
 """
 
-import posixpath
 import subprocess
 from pathlib import Path
 
 from .base import FrameError
 
-DEFAULT_DIR = "/sdcard/Android/obb/com.cozyla.frame/media/IMAGE/reframe"
+NEEDS_KIOSK = "not set up as a kiosk yet, so it gets no photos: set it up from its page or with `reframe kiosk setup`"
 
 
 def adb(address: str, *args: str, timeout: int = 60) -> str:
@@ -38,9 +39,8 @@ class CozylaAdbFrame:
     kind = "cozyla_adb"
     max_px = 1280  # 800x1280 panel
 
-    def __init__(self, address: str, directory: str = DEFAULT_DIR):
+    def __init__(self, address: str):
         self.address = address
-        self.directory = directory
         self._connected = False
 
     def run(self, *args: str, timeout: int = 60) -> str:
@@ -78,16 +78,11 @@ class CozylaAdbFrame:
             info["screen"] = self.run("shell", "wm", "size").strip()
         finally:
             self.close()
-        info["directory"] = self.directory
         return info
 
+    # The sync skips these frames until they're kiosks; nothing is copied or deleted over adb.
     def put(self, local: Path, name: str) -> str:
-        remote = posixpath.join(self.directory, name)
-        self.run("shell", "mkdir", "-p", self.directory)
-        self.run("push", str(local), remote, timeout=300)
-        return remote
+        raise FrameError(NEEDS_KIOSK)
 
     def remove(self, frame_path: str) -> None:
-        if not frame_path.startswith(self.directory + "/"):
-            raise FrameError(f"refusing to delete {frame_path}: outside {self.directory}")
-        self.run("shell", "rm", "-f", frame_path)
+        raise FrameError(NEEDS_KIOSK)

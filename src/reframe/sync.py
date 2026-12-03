@@ -31,6 +31,7 @@ from typing import Any, Callable, Iterator, Optional
 from . import frames as frames_mod, video
 from .config import Config
 from .frames import FrameConfig, FrameError
+from .frames.cozyla_adb import NEEDS_KIOSK
 from .sources import Album, Listing, MediaItem, Source, get_source
 
 REMOVE_AFTER_RUNS = 2
@@ -87,6 +88,7 @@ class FrameResult:
     frame: str
     albums: list[AlbumResult] = field(default_factory=list)
     error: str = ""
+    note: str = ""
 
 
 def _db(cfg: Config) -> sqlite3.Connection:
@@ -152,7 +154,7 @@ def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log
             "album": album,
             "error": error,
             "frames": [
-                {"frame": r.frame, "error": r.error, "albums": [a.__dict__ for a in r.albums]} for r in results
+                {"frame": r.frame, "error": r.error, "note": r.note, "albums": [a.__dict__ for a in r.albums]} for r in results
             ],
         }
         if run_id is not None:
@@ -177,7 +179,7 @@ def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, lo
             db.execute("DELETE FROM items WHERE frame_id = ?", (frame_id,))
 
     listings: dict[str, Optional[Listing]] = {}
-    for album_id in sorted({a for f in frames for a in albums if f.shows(a) and only in (None, a)}):
+    for album_id in sorted({a for f in frames if not f.needs_kiosk for a in albums if f.shows(a) and only in (None, a)}):
         try:
             listings[album_id] = source.list_album(albums[album_id])
             log(f"{albums[album_id].name}: {len(listings[album_id].items)} items"
@@ -189,6 +191,11 @@ def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, lo
     results = []
     for frame in frames:
         if only and not frame.shows(only):
+            continue
+        if frame.needs_kiosk:
+            # Skipped, rows and all: it gets photos once it's a kiosk.
+            results.append(FrameResult(frame.name, note=NEEDS_KIOSK))
+            log(f"{frame.name}: {NEEDS_KIOSK}")
             continue
         adapter = frames_mod.build(cfg, frame)
         result = FrameResult(frame.name)

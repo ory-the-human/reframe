@@ -222,3 +222,31 @@ yet and can get its own license when it does.
   GPL-3.0-or-later. The README says where its source is; publishing the image
   means keeping that source available.
 - Contributions are accepted under the same license, without a sign-off or CLA.
+
+## 11. Kiosk frames have profiles, and plain Cozyla mode is gone (2026-12-03)
+
+**Decision.** Everything reframe assumes about a model of kiosk frame (its vendor
+app, the firmware's keep-alive setting, its Android version, how adb comes back
+at boot) is in a profile (`src/reframe/frames/profiles.py`), picked at setup from
+`getprop` and saved in the frame's record. The agent's version-specific commands
+are in one class keyed by the Android version. A `cozyla_adb` frame gets photos
+only as a kiosk: the plain mode that pushed photos into the Cozyla app over adb
+is removed.
+
+**Why.** Supporting another frame should mean adding a profile, not finding every
+place the code says "Cozyla". The plain mode never worked: our files went to a
+folder the app doesn't play from, and rows added to its library are deleted by
+its cloud sync ([cozyla-frame.md](cozyla-frame.md), and entry 7). It also kept the
+frame's unauthenticated root adb open all the time.
+
+**Consequences.**
+
+- Setup refuses a frame no profile matches, pointing at
+  [adding-frames.md](adding-frames.md).
+- The agent closes adb after boot only when setup confirmed the firmware opens
+  it again (on the Cozyla, `/init.sun8i.rc`); otherwise it leaves it open rather
+  than lock the frame out.
+- Kiosks set up before profiles are Cozylas; their saved original state keeps its
+  `cozyla_*` keys and restores as before.
+- A `cozyla_adb` frame that isn't a kiosk is skipped by the sync, rows and all,
+  and its page asks for the kiosk setup. Adding a Cozyla always sets it up.

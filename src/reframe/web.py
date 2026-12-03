@@ -28,7 +28,7 @@ from markupsafe import Markup
 from PIL import Image, ImageOps
 
 from . import agent, backups, config, frames, sealed, snapshots, sources, sync, updates
-from .frames import kiosk, registry
+from .frames import kiosk, profiles, registry
 from .frames import web as web_frame
 from .sources import local, share_link
 from .sources.google_ambient.api import AmbientClient
@@ -615,8 +615,7 @@ def test_list():
 
 FRAME_KINDS = {"cozyla_adb": "Cozyla frame", "folder": "Folder", "web": "Browser slideshow"}
 # The Add frame choices: "kiosk" adds a cozyla_adb frame and sets it up as a kiosk.
-ADD_KINDS = {"kiosk": "Cozyla frame", "web": "Browser slideshow", "folder": "Folder or mounted share",
-             "cozyla_adb": "Cozyla over adb (advanced)"}
+ADD_KINDS = {"kiosk": "Cozyla frame", "web": "Browser slideshow", "folder": "Folder or mounted share"}
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 THUMB_DIRS = ("albums", "frames", "agents")
 
@@ -661,6 +660,8 @@ def _views(cfg: config.Config) -> dict[str, Any]:
 
 
 def _frame_status(frame: registry.FrameConfig, health: Optional[dict[str, Any]], synced: Optional[dict[str, Any]]) -> tuple[str, str]:
+    if frame.needs_kiosk:
+        return "warn", "Needs kiosk setup"
     if synced and synced["error"]:
         return "error", "Sync failed"
     failed = sum(a["failed"] for a in synced["albums"]) if synced else 0
@@ -788,7 +789,13 @@ def _frame_form(cfg: config.Config, frame: registry.FrameConfig):
         screenshot=agent.screenshot(cfg, frame) if frame.agent_key else None,
         reboot_requested=bool(frame.agent_key) and agent.requested(cfg, frame, "reboot"),
         kiosk_home=agent.home_url(cfg, frame) if frame.is_kiosk else None,
+        profile=_profile(frame),
     )
+
+
+def _profile(frame: registry.FrameConfig) -> profiles.Profile:
+    """The frame's profile for wording on its page; the default one if this server doesn't know it."""
+    return profiles.PROFILES.get(frame.kiosk.get("profile"), profiles.DEFAULT)
 
 
 @app.route("/frames/new", methods=["GET", "POST"])
@@ -945,9 +952,10 @@ def _run_kiosk_job(cfg: config.Config, frame: registry.FrameConfig, deprovisioni
 
     try:
         if deprovisioning:
+            back_to = _profile(frame).back_to
             kiosk.deprovision(cfg, frame.id, frame.address, frame.kiosk, progress)
             save({})
-            job["result"] = f"{frame.name} is back to the Cozyla app."
+            job["result"] = f"{frame.name} is back to {back_to}."
         else:
             agent_key = agent.ensure_key(cfg, frame)
             save(kiosk.provision(cfg, frame.id, frame.address, server, frame.key, agent_key, frame.kiosk, save, progress))

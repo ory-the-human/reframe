@@ -120,12 +120,13 @@ a setting on one screen only, add it to the link, such as `?interval=10`.
 **Folder.** Mount the folder into the container (see the commented line in the
 compose file), then enter the path inside the container, such as `/frame`.
 
-**Cozyla over adb (advanced).** The older mode: the Cozyla app stays, and
-reframe pushes photos into it over adb, which stays open. Enter the address,
-then press **Check** on the frame's page. A Cozyla connects without asking.
-Other Android frames show an "Allow USB debugging?" prompt the first time: tick
-"Always allow" and check again. **Set up as kiosk…** on its page turns it into
-a kiosk later.
+A Cozyla frame added by an older version without the kiosk setup gets no photos
+until it's set up: its page says so, and **Set up as kiosk…** there does it.
+Pushing photos into the Cozyla app didn't work, because its cloud sync deletes
+them ([docs/decisions.md](docs/decisions.md), entry 11).
+
+reframe sets up only frames it knows (today the Cozyla CD-3X341F); to add
+another, see [docs/adding-frames.md](docs/adding-frames.md).
 
 ## Frame settings
 
@@ -275,7 +276,7 @@ reframe albums add https://photos.app.goo.gl/… --name "Holidays"
 reframe albums new "Uploads"            # a local album
 reframe frames                          # list frames
 reframe frames add "Kitchen" --type web
-reframe frames add "Hall" --type cozyla_adb --address 192.168.1.50 --kiosk
+reframe frames add "Hall" --type cozyla_adb --address 192.168.1.50   # and sets it up as a kiosk
 reframe sync --dry-run                  # what a sync would change
 reframe health                          # what kiosk frames report
 reframe backup create                   # back up now

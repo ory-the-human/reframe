@@ -56,6 +56,7 @@
 {% if s %}
 {% call group("Last sync", footer="Finished at " ~ clock(nav.run.finished)) %}
   {% if s.error %}{{ row("Sync failed", s.error, value="Failed", tone="error") }}{% endif %}
+  {% if s.note %}{{ row("Skipped", s.note, value="Skipped", tone="warn") }}{% endif %}
   {% for a in s.albums %}
   {% set problems = [a.waiting and "%d missing, kept for now"|format(a.waiting), a.failed and "%d failed"|format(a.failed)] | select | join(", ") %}
   {{ row(a.album, "%d added, %d removed, %d kept"|format(a.added, a.removed, a.kept) ~ (" (" ~ a.note ~ ")" if a.note else ""),
@@ -65,11 +66,12 @@
 {% endif %}
 
 {% if f.kind == "cozyla_adb" %}
+{% set p, adb_open = profile, f.kiosk.close_adb == false %}
 {% set adb_hint = "These use adb, which the agent keeps closed except for 2 minutes after the frame powers on: unplug the frame, plug it back in, and click within 2 minutes." %}
-{% call group("Kiosk", footer=adb_hint if f.is_kiosk else none) %}
+{% call group("Kiosk", footer=adb_hint if f.is_kiosk and not adb_open else none) %}
   {% if kiosk_job %}
   <div id="kiosk-job" data-status="{{ url_for('frame_kiosk_status', frame_id=f.id) }}">
-    {% call row("Setting up the kiosk" if kiosk_job.action == "setup" else "Restoring the Cozyla app", kiosk_job.step ~ ". This takes about a minute; keep the frame on.") %}
+    {% call row("Setting up the kiosk" if kiosk_job.action == "setup" else ("Restoring " ~ p.vendor_app if p.vendor_pkg else "Restoring the frame"), kiosk_job.step ~ ". This takes about a minute; keep the frame on.") %}
       <progress id="kiosk-progress" max="100" value="{{ kiosk_job.pct }}"></progress>
     {% endcall %}
   </div>
@@ -79,20 +81,21 @@
   {{ row("Kiosk app", "Its settings open after 10 quick taps on the top-left quarter of the screen", value=f.kiosk.app ~ " " ~ f.kiosk.app_version) }}
   {{ row("Agent at setup", none if f.kiosk.agent_version else "Use Update kiosk settings to install it", value=f.kiosk.agent_version or "Not installed") }}
   {% call row("Kiosk settings password") %}<details><summary>Show</summary><code>{{ f.kiosk.password }}</code></details>{% endcall %}
+  {% if adb_open %}{{ row("adb", "The frame doesn't turn adb back on at power-on, so the agent leaves it open instead of locking you out. Anything on the frame's network can use it; keep it on an isolated network.", value="Left open", tone="warn") }}{% endif %}
   {% elif f.kiosk %}
-  {{ row("The kiosk setup didn't finish", "Run it again, or restore the frame to how it was", value="Unfinished", tone="warn") }}
+  {{ row("The kiosk setup didn't finish", "The frame gets no photos until it does. Run it again, or restore the frame to how it was", value="Unfinished", tone="warn") }}
   {% else %}
-  {{ row("Use as a reframe kiosk", "Replaces the Cozyla app with the reframe slideshow and agent. Restoring the Cozyla app puts the frame back as it was.") }}
+  {{ row("Set this frame up as a kiosk", "It gets no photos until it is. Setup replaces " ~ p.vendor_app ~ " with the reframe slideshow and agent; " ~ p.restore_label ~ " puts the frame back as it was.", value="Needs setup", tone="warn") }}
   {% endif %}
 {% endcall %}
 {% if not kiosk_job %}
 {% call buttons() %}
   {% set provision, restore = url_for('frame_kiosk_provision', frame_id=f.id), url_for('frame_kiosk_deprovision', frame_id=f.id) %}
   {% if f.kiosk %}
-  {{ button("Restore the Cozyla app…", action=restore, style="danger", confirm="Restore " ~ f.name ~ " to the Cozyla app? The kiosk app is removed and the frame goes back to how it was before.") }}
+  {{ button(p.restore_label ~ "…", action=restore, style="danger", confirm="Restore " ~ f.name ~ " to " ~ p.back_to ~ "? The kiosk app is removed and the frame goes back to how it was before.") }}
   {{ button("Update kiosk settings" if f.is_kiosk else "Set up the kiosk again", action=provision) }}
   {% else %}
-  {{ button("Set up as kiosk…", action=provision, confirm="Set up " ~ f.name ~ " as a reframe kiosk? It installs Webview Kiosk from F-Droid as the home screen, installs the reframe agent and turns off the Cozyla app (its photos, Talking Photo and phone uploads stop). It takes about a minute.") }}
+  {{ button("Set up as kiosk…", action=provision, confirm="Set up " ~ f.name ~ " as a reframe kiosk? It installs Webview Kiosk from F-Droid as the home screen, installs the reframe agent and turns off " ~ p.vendor_app ~ (" (its photos, Talking Photo and phone uploads stop)" if p.id == "cozyla" else "") ~ ". It takes about a minute.") }}
   {% endif %}
 {% endcall %}
 {% endif %}
