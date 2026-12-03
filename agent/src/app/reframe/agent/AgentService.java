@@ -19,7 +19,9 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.format.Formatter;
+import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.WindowManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -298,6 +300,11 @@ public class AgentService extends Service {
             s.put("lux_age_seconds", (SystemClock.elapsedRealtime() - screen.luxAt) / 1000);
         }
         s.put("brightness", Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1));
+        // The panel's real size, with the status and navigation bars: the server sizes photos to it.
+        DisplayMetrics size = new DisplayMetrics();
+        ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(size);
+        s.put("width", size.widthPixels);
+        s.put("height", size.heightPixels);
         r.put("screen", s);
         r.put("foreground", Stats.foreground());
         r.put("adb", watchdog.adbState);
