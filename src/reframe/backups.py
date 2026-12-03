@@ -767,8 +767,8 @@ def _reconcile_frame(cfg: Config, db: sqlite3.Connection, frame) -> None:
         for album_id, media_id, frame_path in rows:
             if not Path(frame_path).is_file():
                 forget(album_id, media_id)
-    # Cozyla frames over adb keep their rows: the files are on the frame, and the rows are how
-    # a later sync removes them.
+    # Other frames keep their rows: a Cozyla frame that isn't a kiosk yet gets no files, and
+    # the rows are what a later sync goes by.
 
 
 def restore(cfg: Config, source: str, key_text: str = "", progress: Progress = _quiet,

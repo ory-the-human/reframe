@@ -39,9 +39,6 @@ MAX_REMOVE_FRACTION = 0.25
 MASS_EXTRA_RUNS = 2
 
 ORIGINAL = "original"  # the `size` of a video copied as the source gave it
-# What files got before sizes were recorded: the frame type's photo size and, for
-# converted videos, sides in multiples of 32.
-LEGACY_MULTIPLE = 32
 
 Log = Callable[[str], None]
 
@@ -233,7 +230,9 @@ def _sync_frame(db, source, frame: FrameConfig, adapter, albums: dict[str, Album
         want = _size(item, adapter.max_px, multiple, convert)
         current = made[item.id]
         if current is None:
-            current = _size(item, frames_mod.default_photo_size(frame), LEGACY_MULTIPLE, convert)
+            # From before sizes were recorded: the frame type's photo size. Videos count as made at
+            # the current multiple, so an upgrade doesn't convert them all again for a few pixels.
+            current = _size(item, frames_mod.default_photo_size(frame), multiple, convert)
         # Videos copied as they came, or now left as they come, stay as they are.
         if want != ORIGINAL and current not in (want, ORIGINAL) and item.id not in tried:
             tried.add(item.id)

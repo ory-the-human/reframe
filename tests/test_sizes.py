@@ -238,6 +238,22 @@ class SizesTest(unittest.TestCase):
         self.sync(source)
         self.assertEqual(sorted(source.fetched), [("p1", 1600), ("v1", 1600)])
 
+    def test_upgrade_doesnt_convert_a_browser_frames_videos_again(self):
+        # They were cropped to 32 before; the new default of 2 isn't worth converting them all again.
+        web = registry.add(self.cfg, "w", "web")
+        media = registry.web_media_dir(self.cfg.data_dir, web.id)
+        media.mkdir(parents=True)
+        db = sqlite3.connect(self.cfg.data_dir / "state.sqlite")
+        db.executescript(OLD_SCHEMA)
+        (media / "v1.mp4").write_text("old")
+        db.execute("INSERT INTO items VALUES (?, 'a', 'v1', ?, 0, 0, 0, NULL)", (web.id, str(media / "v1.mp4")))
+        db.commit()
+        db.close()
+
+        source = Source({"a": ["v1"]})
+        self.sync(source)
+        self.assertEqual(source.fetched, [])
+
     def test_failed_resize_keeps_the_old_file_and_tries_again(self):
         k = self.kiosk()
         source = Source({"a": ["p1"]})
