@@ -1,5 +1,6 @@
 package app.reframe.agent;
 
+import android.os.SystemClock;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -21,12 +22,23 @@ import java.util.regex.Pattern;
  * Serves the Mirror's copy of the slideshow on 127.0.0.1, with the server's URL
  * layout (/show/<key>, /playlist, /media/<name>), for the kiosk, plus the page's
  * settings panel (POST /settings, GET and POST /wifi) and whether the screen is on (GET /screen). The key isn't checked: only apps on the
- * frame can connect, and they can all be root.
+ * frame can connect, and they can all be root. Until the Mirror has a copy, the page is a "Starting…" page that reloads itself.
  */
 final class LocalServer extends Thread {
     static final int PORT = 1992;
     private static final Pattern PATH = Pattern.compile("/show/[^/?]+(/playlist|/media/([^/?]+)|/settings|/wifi|/screen)?/?(\\?.*)?");
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
+    private static final long BIND_RETRY_MS = 2 * 1000;
+    private static final String STARTING = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
+            + "<style>html,body{margin:0;height:100%;background:#000;color:#bbb;font:28px sans-serif;cursor:none}"
+            + "body{display:flex;align-items:center;justify-content:center}</style><p>Starting\u2026</p>"
+            + "<script>setTimeout(function(){location.reload()},3000)</script>";
+
+    /**
+     * When the slideshow last asked for anything below its page (playlist, screen, media, …), as
+     * elapsedRealtime. The page itself doesn't count: the kiosk's waiting page probes it.
+     */
+    volatile long lastSlideshowRequest;
 
     private final Mirror mirror;
     private final Wifi wifi;
@@ -40,8 +52,21 @@ final class LocalServer extends Thread {
     }
 
     public void run() {
+        ServerSocket server;
+        while (true) {
+            try {
+                server = new ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"));
+                break;
+            } catch (Exception e) {
+                Log.w(AgentService.TAG, "local server can't listen yet: " + e);
+                try {
+                    Thread.sleep(BIND_RETRY_MS);
+                } catch (InterruptedException stop) {
+                    return;
+                }
+            }
+        }
         try {
-            ServerSocket server = new ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"));
             while (true) {
                 final Socket s = server.accept();
                 new Thread(new Runnable() {
@@ -78,8 +103,13 @@ final class LocalServer extends Thread {
         String body = new String(new String(raw).getBytes("ISO-8859-1"), "UTF-8");
         OutputStream out = s.getOutputStream();
         Matcher m = PATH.matcher(request[1]);
-        if (!mirror.ready() || !m.matches()) {
+        if (m.matches() && m.group(1) != null) lastSlideshowRequest = SystemClock.elapsedRealtime();
+        if (!m.matches()) {
             send(out, "404 Not Found", "text/plain", "Not found".getBytes("UTF-8"));
+        } else if (!mirror.ready()) {
+            // Not 404: the kiosk never retries those.
+            if (m.group(1) == null) send(out, "200 OK", "text/html; charset=utf-8", STARTING.getBytes("UTF-8"));
+            else send(out, "503 Service Unavailable", "text/plain", "Starting".getBytes("UTF-8"));
         } else if ("/settings".equals(m.group(1))) {
             mirror.change(new JSONObject(body));
             send(out, "200 OK", "application/json", "{\"ok\": true}".getBytes("UTF-8"));

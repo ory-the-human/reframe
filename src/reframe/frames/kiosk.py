@@ -7,15 +7,20 @@ agent (docs/agent.md), which manages the frame from then on. What the frame look
 like before is recorded, so deprovisioning puts it back exactly.
 """
 
+import base64
 import hashlib
+import html
+import json
 import os
 import posixpath
 import secrets
+import string
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlparse
 
 import requests
 
@@ -105,9 +110,28 @@ def agent_apk(cfg: Config) -> Path:
     return path
 
 
+WAITING_PAGE = Path(__file__).resolve().parent.parent / "templates" / "waiting.html"
+
+
+def waiting_url(target: str) -> str:
+    """The kiosk's home: a dark "Starting…" page that opens `target` as soon as it answers.
+
+    A data: URL, so it shows from the moment the kiosk opens at boot, before the agent
+    (or Wi-Fi) is up. Webview Kiosk only accepts the plain `data:<type>;base64,` form."""
+    url = urlparse(target)
+    if url.hostname == "127.0.0.1":
+        more = "Still starting. If this stays, unplug the frame and plug it back in."
+    else:
+        more = f"Waiting for the reframe server at {url.netloc}"
+    page = string.Template(WAITING_PAGE.read_text()).substitute(
+        target=json.dumps(target).replace("</", "<\\/"), more=html.escape(more)
+    )
+    return "data:text/html;base64," + base64.b64encode(page.encode()).decode()
+
+
 def kiosk_settings(start_url: str, password: str) -> dict[str, Any]:
     return {
-        "web_content.home_url": start_url,
+        "web_content.home_url": waiting_url(start_url),
         "appearance.address_bar_mode": "HIDDEN",
         "appearance.floating_toolbar_mode": "HIDDEN",
         "appearance.immersive_mode": "ALWAYS_ON",
@@ -120,7 +144,7 @@ def kiosk_settings(start_url: str, password: str) -> dict[str, Any]:
         "device.allow_camera": False,
         "device.allow_microphone": False,
         "device.allow_location": False,
-        "web_lifecycle.refresh_on_loading_error_interval_seconds": 30,
+        "web_lifecycle.refresh_on_loading_error_interval_seconds": 10,
         # Otherwise it reopens the last page it showed, not a changed home URL.
         "web_lifecycle.reset_on_launch": True,
     }

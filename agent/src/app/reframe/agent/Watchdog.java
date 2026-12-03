@@ -1,6 +1,7 @@
 package app.reframe.agent;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -13,10 +14,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,8 +27,8 @@ import java.util.regex.Pattern;
 /**
  * Keeps the frame the way reframe set it up: the Cozyla app off, the agent and kiosk
  * on the background manager's allow list, the kiosk's settings as the server wrote
- * them, the kiosk in front, and adb answering, and only open just after power-on. Each check runs about every 30 s on
- * the watchdog's own thread; whatever it fixes goes into the next report.
+ * them, the kiosk in front, the slideshow running, and adb answering, and only open just after power-on. Each check
+ * runs about every 30 s on the watchdog's own thread; whatever it fixes goes into the next report.
  */
 final class Watchdog {
     static final long CHECK_MS = 30 * 1000;
@@ -34,15 +37,33 @@ final class Watchdog {
     private static final String KEEP_ALIVE = "kill_background_services_list";
     private static final int ADB_TIMEOUT_MS = 5 * 1000;
     static final long ADB_OPEN_MS = 2 * 60 * 1000;  // after power-on, for recovery
+    static final long STALL_MS = 60 * 1000;          // the slideshow polls every 2 s
+    static final long START_GRACE_MS = 90 * 1000;    // after the agent starts
+    static final long RESTART_WAIT_MS = 2 * 60 * 1000;
+    static final long HEALTHY_RESET_MS = 24 * 60 * 60 * 1000L;
+    private static final long HOUR_MS = 60 * 60 * 1000L;
+    private static final int CRASH_CHARS = 1500;
+    private static final String REBOOTS = "watchdog_reboots";
 
     interface Host {
         JSONObject config();
         boolean screenOn();
         void fixed(String what);
+        void fixed(String what, String detail);
+        /** When the slideshow last asked the local server for something below its page (elapsedRealtime), or 0. */
+        long lastSlideshowRequest();
+        /** Whether the local server has a copy of the slideshow to play. */
+        boolean slideshowReady();
+        void screenshot(byte[] png);
+        /** Sends the fixes so far, then reboots the frame. */
+        void reboot(String why);
     }
 
     private final Context context;
     private final Host host;
+    private final SharedPreferences prefs;
+    private final long startedAt = SystemClock.elapsedRealtime();
+    private long watchingSince, stalledAt, restartedAt, rebootAllowedAt, healthySince;
     private long settingsWrongSince, frontWrongSince;
     private int adbFailures;
     private Set<String> adbWaiting = new HashSet<>();
@@ -52,6 +73,7 @@ final class Watchdog {
     Watchdog(Context context, Host host) {
         this.context = context;
         this.host = host;
+        prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE);
     }
 
     void check() {
@@ -62,8 +84,10 @@ final class Watchdog {
         keepDisabled(config.optJSONArray("keep_disabled"));
         keepAlive(kiosk == null ? null : kiosk.optString("package", null));
         if (kiosk != null) {
-            kioskSettings(kiosk, now);
-            kioskInFront(kiosk.optString("package"), now);
+            boolean settingsOk = kioskSettings(kiosk, now);
+            String front = host.screenOn() ? Stats.foreground() : null;
+            kioskInFront(kiosk.optString("package"), front, now);
+            slideshow(kiosk, settingsOk, front, SystemClock.elapsedRealtime());
         }
         adb();
     }
@@ -98,14 +122,17 @@ final class Watchdog {
         }
     }
 
-    /** Compares the kiosk's settings file with the server's values and rewrites the ones that differ. */
-    private void kioskSettings(JSONObject kiosk, long now) {
+    /**
+     * Compares the kiosk's settings file with the server's values and rewrites the ones that differ.
+     * True if they all matched.
+     */
+    private boolean kioskSettings(JSONObject kiosk, long now) {
         String pkg = kiosk.optString("package");
         JSONObject wanted = kiosk.optJSONObject("settings");
-        if (wanted == null) return;
+        if (wanted == null) return false;
         String file = "/data/data/" + pkg + "/shared_prefs/user_settings.xml";
         String xml = Root.run("cat " + file);
-        if (xml == null || !xml.contains("</map>")) return;
+        if (xml == null || !xml.contains("</map>")) return false;
 
         List<String> wrong = new ArrayList<>();
         for (Iterator<String> keys = wanted.keys(); keys.hasNext(); ) {
@@ -114,16 +141,16 @@ final class Watchdog {
         }
         if (wrong.isEmpty()) {
             settingsWrongSince = 0;
-            return;
+            return true;
         }
         if (settingsWrongSince == 0) settingsWrongSince = now;
-        if (now - settingsWrongSince < SETTINGS_GRACE_MS) return;
+        if (now - settingsWrongSince < SETTINGS_GRACE_MS) return false;
         settingsWrongSince = 0;
 
         // Stopped first: the kiosk writes its settings back from memory as it exits.
         Root.run("am force-stop " + pkg);
         String fresh = Root.run("cat " + file);
-        if (fresh == null || !fresh.contains("</map>")) return;
+        if (fresh == null || !fresh.contains("</map>")) return false;
         for (String key : wrong) fresh = Prefs.set(fresh, key, wanted.opt(key));
         try {
             int uid = context.getPackageManager().getApplicationInfo(pkg, 0).uid;
@@ -134,17 +161,17 @@ final class Watchdog {
             String done = Root.run("cp " + tmp + " " + file + " && chown " + uid + ":" + uid + " " + file
                     + " && chmod 660 " + file + " && restorecon " + file);
             tmp.delete();
-            if (done == null) return;
+            if (done == null) return false;
         } catch (Exception e) {
             Log.w(AgentService.TAG, "couldn't rewrite the kiosk's settings", e);
-            return;
+            return false;
         }
         Root.run("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
         host.fixed("Put the kiosk's settings back (" + join(wrong) + ")");
+        return false;
     }
 
-    private void kioskInFront(String pkg, long now) {
-        String front = host.screenOn() ? Stats.foreground() : null;
+    private void kioskInFront(String pkg, String front, long now) {
         if (front == null || front.equals(pkg)) {
             frontWrongSince = 0;
             return;
@@ -155,6 +182,101 @@ final class Watchdog {
         if (Root.run("am start -a android.intent.action.MAIN -c android.intent.category.HOME") != null) {
             host.fixed("Brought the slideshow back to the front (" + front + " was there)");
         }
+    }
+
+    /**
+     * The kiosk is in front with the screen on, but the slideshow has stopped asking the local
+     * server for anything: screenshot, restart the kiosk, and reboot if that didn't help, no more
+     * often than rebootWaitMs allows. Only while the kiosk plays the local copy: with the server's
+     * URL the agent can't see the page's requests.
+     */
+    private void slideshow(JSONObject kiosk, boolean settingsOk, String front, long now) {
+        String pkg = kiosk.optString("package");
+        long last = host.lastSlideshowRequest();
+        if (last > stalledAt) {
+            if (healthySince == 0) healthySince = last;
+            rebootAllowedAt = 0;
+            if (restartedAt != 0) {
+                restartedAt = 0;
+                host.fixed("The slideshow is running again after the kiosk restart");
+            }
+        }
+        int reboots = prefs.getInt(REBOOTS, 0);
+        if (reboots > 0 && healthySince != 0 && now - healthySince >= HEALTHY_RESET_MS) {
+            prefs.edit().putInt(REBOOTS, 0).commit();
+            Log.i(AgentService.TAG, "slideshow ran for 24 h; reboot backoff reset");
+        }
+
+        boolean watching = settingsOk && pkg.equals(front) && host.slideshowReady()
+                && kiosk.optString("home_url").startsWith("http://127.0.0.1:" + LocalServer.PORT + "/")
+                && now - startedAt >= START_GRACE_MS;
+        if (!watching) {
+            watchingSince = 0;
+            return;
+        }
+        if (watchingSince == 0) watchingSince = now;
+        long quietSince = Math.max(watchingSince, last);
+
+        if (restartedAt != 0) {
+            if (now - Math.max(restartedAt, watchingSince) < RESTART_WAIT_MS) return;
+            restartedAt = 0;
+            long wait = rebootWaitMs(reboots);
+            if (now >= wait) {
+                prefs.edit().putInt(REBOOTS, reboots + 1).commit();
+                host.reboot("Rebooted the frame: the slideshow didn't come back after a kiosk restart");
+            } else {
+                rebootAllowedAt = wait;
+                host.fixed("The slideshow didn't come back after a kiosk restart; not rebooting yet (the last reboot was "
+                        + "too recent), next chance once the frame has been up " + wait / HOUR_MS + " h");
+            }
+            return;
+        }
+        if (rebootAllowedAt != 0 && now < rebootAllowedAt) return;
+        if (now - quietSince < STALL_MS) return;
+
+        byte[] png = null;
+        try {
+            png = Screenshot.capture();
+        } catch (Exception e) {
+            Log.w(AgentService.TAG, "screenshot failed: " + e);
+        }
+        String crash = lastCrash();
+        Root.run("am force-stop " + pkg);
+        Root.run("am start -a android.intent.action.MAIN -c android.intent.category.HOME");
+        stalledAt = restartedAt = SystemClock.elapsedRealtime();
+        healthySince = 0;
+        if (png != null) host.screenshot(png);
+        host.fixed("The slideshow had stopped (no requests for " + (now - quietSince) / 1000 + " s, " + front
+                + " in front); restarted the kiosk" + (crash != null ? ". An app crashed shortly before" : ""), crash);
+    }
+
+    /** Uptime needed before the next watchdog reboot: none for the first, then 1, 1, 2, 3, 5, 8 … hours, at most 24. */
+    static long rebootWaitMs(int reboots) {
+        if (reboots <= 0) return 0;
+        long a = 1, b = 1;
+        for (int i = 1; i < reboots && a < 24; i++) {
+            long c = a + b;
+            a = b;
+            b = c;
+        }
+        return Math.min(a, 24) * HOUR_MS;
+    }
+
+    /** The newest app crash in Android's dropbox from the last hour, trimmed, or null. */
+    private static String lastCrash() {
+        String out = Root.run("dumpsys dropbox --print data_app_crash");
+        if (out == null) return null;
+        // Entries start after a line of "=", with "2026-12-02 10:00:00 data_app_crash (text, 123 bytes)".
+        int at = out.lastIndexOf("========================================");
+        if (at < 0) return null;
+        String entry = out.substring(at).replaceFirst("^=+\\s*", "").trim();
+        if (!entry.contains("data_app_crash")) return null;
+        try {
+            long when = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).parse(entry.substring(0, 19)).getTime();
+            if (Math.abs(System.currentTimeMillis() - when) > HOUR_MS) return null;
+        } catch (Exception ignored) {
+        }
+        return entry.length() > CRASH_CHARS ? entry.substring(0, CRASH_CHARS) + "\u2026" : entry;
     }
 
     /**

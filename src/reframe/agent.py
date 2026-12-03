@@ -27,6 +27,7 @@ STALE_SECONDS = 3 * REPORT_SECONDS
 MAX_REPORT_BYTES = 64 * 1024
 HISTORY = 720  # samples: 12 hours at one a minute
 FIXES = 50
+FIX_DETAIL = 2000  # characters, e.g. the crash the slideshow check found
 LOCAL_HOST = "127.0.0.1"
 MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
 
@@ -183,7 +184,10 @@ def save_report(cfg: Config, frame: registry.FrameConfig, report: dict[str, Any]
     for fix in report.get("fixes") or []:
         if isinstance(fix, dict):
             at = _num(fix.get("at"))
-            fixes.append({"at": int(at) if at else int(now), "what": str(fix.get("what", ""))[:200]})
+            entry = {"at": int(at) if at else int(now), "what": str(fix.get("what", ""))[:200]}
+            if isinstance(fix.get("detail"), str) and fix["detail"]:
+                entry["detail"] = fix["detail"][:FIX_DETAIL]
+            fixes.append(entry)
     _file(cfg, frame.id).parent.mkdir(parents=True, exist_ok=True)
     write_json(
         _file(cfg, frame.id),

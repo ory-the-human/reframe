@@ -51,6 +51,7 @@ when `$AGENT_KEYSTORE` is unset, so a missing key in CI fails the build.
     values (the password and anything else stay) and opens it again;
   - the kiosk in front, when another app has had the screen for 5 minutes while
     it's on. Going back to the kiosk sooner ends the wait;
+  - the slideshow running (from agent 0.4.4), below;
   - adb, by restarting adbd when it's stuck (below);
   - adb closed: 2 minutes after power-on, once nothing is connected, it turns
     network adb off (`setprop service.adb.tcp.port -1` and restarts adbd).
@@ -77,6 +78,27 @@ doesn't list, so the agent also starts when Wi-Fi connects (about 15 s after boo
 and after it's updated. Kiosk setup installs it, adds it and the kiosk to the
 firmware's keep-alive list (below), sets the clock and starts it; restoring removes
 it and puts the list back.
+
+### Slideshow check
+
+The slideshow page asks the agent for something every 2 s (`/screen`, `/playlist`, media).
+From agent 0.4.4 the watchdog notices when that stops while the slideshow should be playing:
+the kiosk plays the local copy (its home URL is 127.0.0.1 and its settings file matches), the
+agent has a copy, the screen is on, the kiosk is in front and the agent has been up 90 s. The
+page's own address (`/show/<key>`) doesn't count, since the kiosk's waiting page probes it.
+
+- **No request for 60 s:** the agent takes a screenshot (sent like the "Take a screenshot"
+  one), notes the app in front and the latest app crash from Android's dropbox
+  (`dumpsys dropbox --print data_app_crash`, only from the last hour, trimmed), reports it all
+  as a watchdog fix (the crash as the fix's `detail`), and restarts the kiosk.
+- **Still nothing 2 minutes later:** it reboots the frame. The first reboot is at once; each
+  next one waits until the frame has been up 1 h, 1 h, 2 h, 3 h, 5 h, 8 h, 13 h, 21 h, then
+  24 h (uptime, since the clock is wrong after a boot until the server sets it). Until then it
+  records that it held off, and tries a kiosk restart again when a reboot is allowed. The count
+  (`watchdog_reboots` in the agent's prefs) survives reboots and goes back to 0 after 24 h
+  without a stall. Fixes that couldn't be sent before the reboot are sent after it.
+- Webview Kiosk's own settings open on the frame for over a minute may count as a stall,
+  if the hidden page stops asking.
 
 ## Talking to the server
 
@@ -135,13 +157,14 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
   "foreground": "uk.nktnet.webviewkiosk",
   "fixes": [{"at": 1795000000, "what": "Turned the Cozyla app off again"}],
   "local_port": 1992,
-  "ip": "192.168.0.56"
+  "ip": "192.168.1.50"
 }
 ```
 
 - `temperatures` in °C, by sensor name. `screen.why`: what decided the screen's
   state (`schedule`, `dark`, `touch`, `on`). `fixes` are only those since the last
-  report; `at` is a Unix time.
+  report; `at` is a Unix time. A fix may have `detail` (text, kept up to 2000
+  characters), shown folded under it on the frame's page.
 - `local_port`: sent once the agent can serve the slideshow itself (below).
 - `ip`: the frame's Wi-Fi IPv4 address (from agent 0.4.2). The server keeps the frame's adb
   address current from it, keeping the port (default 5555).
@@ -178,6 +201,16 @@ the last display settings and dates.
   reopens it. Agents that don't send `local_port` keep the server's URL. The frame's
   page shows which one the kiosk uses. "Update kiosk settings" writes the server's URL;
   the watchdog moves it back 2 minutes later.
+- **Starting up:** Webview Kiosk opens at boot about 20 s before the agent runs, so the
+  kiosk's home URL isn't the slideshow itself but a small dark "Starting…" page, a
+  `data:text/html;base64,…` URL that the server builds around the slideshow's address
+  (`kiosk.waiting_url`). It asks that address every 2 s (`fetch`, `no-cors`) and opens it
+  as soon as anything answers: the agent's copy, or the server for frames without one.
+  After a minute it adds a line on what it's waiting for. The kiosk retries a page that
+  failed to load every 10 s. Until the agent has a copy (from 0.4.4), it answers the
+  page with its own "Starting…" page that reloads itself, not a 404, which the kiosk
+  never retries. The agent starts its local server first and keeps trying if the port
+  is taken.
 - **Page updates:** the playlist carries `page_version`, a hash of `slideshow.html`.
   An open page whose version differs reloads at its next photo (once per version), so
   a new page reaches frames and browsers within a minute or two, without a reboot.
