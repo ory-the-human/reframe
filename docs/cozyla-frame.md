@@ -80,10 +80,17 @@ in the boot image, which risks bricking it. We don't.
 4. Treat a working adb connection as proof of nothing: anyone can connect.
 5. **Keep adb closed.** On a reframe kiosk the agent turns network adb off
    2 minutes after power-on, so it's only open right after a power cycle
-   ([agent.md](agent.md)). Frames still running the Cozyla app (`cozyla_adb`)
-   keep it open.
+   ([agent.md](agent.md)). A Cozyla that isn't set up as a kiosk keeps the
+   Cozyla app and its open adb.
 
 ## How the Cozyla app shows photos (tested 2026-11-24)
+
+These findings are history. reframe first pushed photos over adb into a folder in
+the Cozyla app's storage (`/sdcard/Android/obb/com.cozyla.frame/media/IMAGE/reframe`),
+where nothing showed them, and the tests below show why the app can't be made to:
+online, its cloud syncs remove rows it doesn't know. That plain "Cozyla over adb"
+mode was removed (2026-12-03, [decisions.md](decisions.md) entry 11); a Cozyla
+now gets photos only as a kiosk.
 
 From the decompiled app (`com.cozyla.frame` 1.0.0.2025012014) and two tests on a
 frame:

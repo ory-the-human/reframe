@@ -129,30 +129,34 @@ which commands you ran and what changed on the frame, if anything.
 
 A Cozyla becomes a "kiosk frame": a kiosk browser plays the slideshow as the
 home screen, and reframe's agent app looks after the frame. This is what
-`src/reframe/frames/kiosk.py` does, in order. A new frame needs each step to
-work, or a replacement for it.
+`src/reframe/frames/kiosk.py` does, in order; the frame's profile
+([below](#whats-specific-to-a-frame-and-where-it-lives)) fills in the details.
+A new frame needs each step to work, or a replacement for it.
 
 1. **A root adb shell.** Provisioning stops if `id -u` isn't 0
    (`Kiosk.require_root`). Everything below assumes it.
-2. **Record the original state** and save it in the frame's record before
+2. **A known frame.** It reads `ro.product.model` and `ro.build.version.sdk`
+   and picks the matching profile, or stops with a message pointing here. It
+   checks whether the firmware turns adb back on at power-on.
+3. **Record the original state** and save it in the frame's record before
    changing anything, so a half-finished setup can still be undone: whether the
    vendor app is installed and enabled, whether the kiosk and the agent were
    already installed, the kiosk's own settings file, and the keep-alive setting.
-3. **Install Webview Kiosk** (pinned version and checksum, from F-Droid). It
+4. **Install Webview Kiosk** (pinned version and checksum, from F-Droid). It
    runs on Android 5 and later.
-4. **Write the kiosk's settings** into `/data/data/uk.nktnet.webviewkiosk/shared_prefs/user_settings.xml`
+5. **Write the kiosk's settings** into `/data/data/uk.nktnet.webviewkiosk/shared_prefs/user_settings.xml`
    while it's stopped, owned by its uid, with `restorecon`. This needs root.
-5. **Install and start the reframe agent** (`app.reframe.agent`,
+6. **Install and start the reframe agent** (`app.reframe.agent`,
    [agent.md](agent.md)). It needs Android 6 or later (`minSdkVersion` 23).
-6. **Add the agent and the kiosk to the background manager's allow list**, the
-   Allwinner system setting `kill_background_services_list`. Without it, the
-   firmware kills both soon after the screen goes off.
-7. **Set the clock**, since nothing else does on a Cozyla kiosk.
-8. **Disable the vendor app** (`pm disable com.cozyla.frame`) so the kiosk is
+7. **Add the agent and the kiosk to the background manager's allow list**, the
+   Allwinner system setting `kill_background_services_list` on the Cozyla.
+   Without it, the firmware kills both soon after the screen goes off.
+8. **Set the clock**, since nothing else does on a Cozyla kiosk.
+9. **Disable the vendor app** (`pm disable com.cozyla.frame`) so the kiosk is
    the only home app, then wait until Android writes the change to
    `/data/system/users/0/package-restrictions.xml`. A reboot before that brings
    the vendor app back.
-9. **Press home** and check the kiosk is in front and the agent is running.
+10. **Press home** and check the kiosk is in front and the agent is running.
 
 **Restore** (`deprovision`) undoes this in reverse, using the recorded state:
 removes the agent (if it wasn't there before), puts the allow list back,
@@ -169,7 +173,7 @@ can't do its job as it is today. It uses root for:
   setting, rewriting the kiosk's settings file, bringing the kiosk to the front,
   and restarting or closing adbd.
 - **Reading the foreground app:** `dumpsys activity activities`, looking for
-  `mFocusedActivity`.
+  `mFocusedActivity` on Android 6 (`AndroidVersion.java`).
 - **Updates:** `pm install -r -d` of its own new APK.
 - **The clock** (`date -u`), **screenshots** (`screencap -p`), **reboot**, and
   granting itself location for Wi-Fi scans (`pm grant`).
@@ -186,34 +190,97 @@ It also needs:
 - **Closing adb after boot.** Two minutes after power-on, the agent turns
   network adb off (`setprop service.adb.tcp.port -1`). On the Cozyla, the
   firmware turns it back on at every boot, so a power cycle always reopens it.
-  **On a frame where you turned on adb over Wi-Fi yourself, this may close it
-  for good.** Check how your frame opens adb before running the agent.
+  **On a frame where you turned on adb over Wi-Fi yourself, this would close it
+  for good,** so the agent only does it when setup confirmed the frame reopens
+  adb at boot (the profile's `adb_boot_rc`, below).
 
-### What's Cozyla-specific in today's code
+### What's specific to a frame, and where it lives
 
-- `COZYLA_PKG = "com.cozyla.frame"` in `kiosk.py`, used to record, disable and
-  restore the vendor app, and sent to the agent as `keep_disabled` from
-  `agent.py`. The saved state's keys are `cozyla_installed` and
-  `cozyla_enabled`.
-- Root is assumed everywhere: provisioning, writing app files, the agent.
-- `KEEP_ALIVE_SETTING` (`kill_background_services_list`) is Allwinner's. Setup
-  writes it on any frame, and the agent's watchdog puts it back.
-- `pm disable` as root, and waiting on `package-restrictions.xml` for user 0.
-- Foreground detection reads `mFocusedActivity` from `dumpsys`, which is what
-  Android 6 prints. Newer Android versions print other names.
-- The agent's adb handling expects the firmware to reopen adb at boot (on the
-  Cozyla, `/init.sun8i.rc`).
+Everything reframe assumes about a model of frame is in one of three places:
+
+- **Its profile,** in `src/reframe/frames/profiles.py`. Today there is one,
+  `COZYLA`:
+
+  | Field | The Cozyla's | What it's for |
+  |---|---|---|
+  | `models` | `Cozyla_CD_3X341F` | `getprop ro.product.model` values it matches |
+  | `sdks` | `23` | the Android versions (`ro.build.version.sdk`) it was tested on |
+  | `vendor_pkg`, `vendor_app` | `com.cozyla.frame`, "the Cozyla app" | the frame's own app: recorded, turned off, kept off by the agent (`keep_disabled`) and turned back on at restore; the wording in the UI and messages |
+  | `keep_alive_setting` | `kill_background_services_list` | Allwinner's background allow list. Setup writes it, the agent puts it back. `None` if the frame has none |
+  | `adb_boot_rc` | `/init.sun8i.rc` | the init script that turns adb over Wi-Fi on at every power-on (below). `None` if nothing does |
+
+- **The Android version's shell details on the server,** `ANDROID` in the same
+  file: the `dumpsys activity activities` line that names the app in front
+  (`mFocusedActivity` on Android 6) and where Android saves apps being turned on
+  or off (`package-restrictions.xml`). Only SDK 23 is there.
+- **The Android version's commands in the agent,**
+  `agent/src/app/reframe/agent/AndroidVersion.java`, chosen by
+  `Build.VERSION.SDK_INT`: the app in front, the latest crash from the dropbox,
+  adb's port, and closing and restarting adbd. `Android6` implements them; on any
+  other version they answer null ("unknown") and the agent leaves those checks
+  alone instead of guessing. Commands that are the same on every version (`su`,
+  `pm`, `am`, `settings`, `screencap`, `input keyevent`) stay where they're used.
+
+Kiosk setup reads the model and Android version, picks the profile and records
+it in the frame's kiosk record (`profile`, `android_sdk`), so restore and the
+agent's config use the same one later. A frame no profile matches is refused,
+with a message pointing here. Kiosks set up before profiles have no `profile`
+and are Cozylas; their original state uses the keys `cozyla_installed` and
+`cozyla_enabled`, which are still read (and left as they are). New records use
+`vendor_pkg`, `vendor_installed` and `vendor_enabled`.
+
+**adb at boot.** Two minutes after power-on the agent closes network adb, which
+is only safe if the firmware opens it again at the next boot: otherwise the
+frame is locked out for good. Setup checks the profile's `adb_boot_rc` for an
+uncommented `setprop service.adb.tcp.port <port>` (on the Cozyla,
+`/init.sun8i.rc`). If it can't find one, it records `close_adb: false` and the
+agent leaves adb open; the frame's page says so.
+
+Still the same for every frame, so a new one has to match or change them:
+
+- Root is assumed everywhere: provisioning, writing app files, the agent's `su`.
+- The `cozyla_adb` frame kind (named for the Cozyla) is how setup reaches any
+  rooted frame over adb, and how the server follows a frame whose address
+  changes. A frame of that kind gets photos only once it's a kiosk.
 - `CozylaAdbFrame.max_px` (1280, for an 800×1280 panel) is the photo size for
   every kiosk frame.
-- `cozyla_adb` frames push to a folder inside the Cozyla app's storage.
-- The UI and messages say "Cozyla frame" and "Restore the Cozyla app".
+- The Add frame page calls the kiosk choice "Cozyla frame".
 
-If your frame differs in any of these, that's what a new frame type has to
-handle. Open an issue first, so we can agree on the shape before you write it.
+If your frame differs in any of these, open an issue first, so we can agree on
+the shape before you write it.
 
 ## How to add a frame type in code
 
-### The pieces
+### Another kiosk frame (a rooted Android frame)
+
+Most new frames are this: another model, maybe another Android version, set up
+the same way.
+
+1. **Add a profile** to `PROFILES` in `src/reframe/frames/profiles.py`: its
+   models, Android versions, vendor app, keep-alive setting (or `None`) and how
+   adb comes back at boot (or `None`, and the agent leaves adb open). Give it an
+   `id` that won't change: it's saved in each frame's record.
+2. **If it runs an Android version not in `ANDROID`,** add that version on both
+   sides:
+   - the server: an `Android(...)` entry in `ANDROID` with what that version
+     prints (`dumpsys activity activities` names the app in front differently
+     on newer versions);
+   - the agent: a `case` in `AndroidVersion.forSdk` and a subclass with that
+     version's commands, next to `Android6`. Leave a method out rather than
+     guess: the base class answers "unknown".
+   Don't raise the agent's `minSdkVersion` or `targetSdkVersion`.
+3. **If setup needs a step the Cozyla doesn't,** add a profile field for it and
+   use it in `provision()` and `deprovision()` in `kiosk.py`. Keep the contract:
+   record the original state and `save()` it before changing anything, make
+   running setup twice safe, report progress, make restore put the frame back
+   exactly, and close adb when you're done.
+4. **If the agent needs to know,** send it in `agent_config()` (`src/reframe/agent.py`),
+   and make the agent default to today's behaviour when the field is missing, so
+   any agent works with any server. Document it in [agent.md](agent.md).
+
+### Another kind of frame (not a kiosk)
+
+The pieces:
 
 - **The interface:** `Frame` in `src/reframe/frames/base.py`. A frame has a
   `kind`, a `max_px` (the longest edge worth downloading), and three methods:
@@ -227,31 +294,27 @@ handle. Open an issue first, so we can agree on the shape before you write it.
 - **Building an adapter:** `build()` in `src/reframe/frames/__init__.py` maps
   a `FrameConfig` to its adapter. Kiosk frames always build a `WebFrame`, since
   the server hosts their slideshow.
-- **Provisioning:** `src/reframe/frames/kiosk.py` (`provision()` and
-  `deprovision()`, with the `Kiosk` adb helper). The web UI runs them in a
+- **Kiosk setup:** `src/reframe/frames/kiosk.py`. The web UI runs it in a
   background job (`_start_kiosk` and `_run_kiosk_job` in `src/reframe/web.py`)
   and the CLI in `cmd_kiosk` (`src/reframe/cli.py`). Both only accept
-  `cozyla_adb` frames today.
+  `cozyla_adb` frames.
 - **The Add frame choices:** `ADD_KINDS` in `src/reframe/web.py`. The `kiosk`
-  choice adds a `cozyla_adb` frame and sets it up as a kiosk in one step.
-  `FRAME_KINDS` next to it gives the label on frame pages. The form fields are
-  in `templates/frame_new.html` and `templates/frame.html`.
+  choice adds a `cozyla_adb` frame and sets it up as a kiosk in one step; it's
+  the only way to add one. `FRAME_KINDS` next to it gives the label on frame
+  pages. The form fields are in `templates/frame_new.html` and
+  `templates/frame.html`.
 - **The CLI:** `reframe frames add NAME --type ...` takes its choices from
   `registry.KINDS`.
 
-### Steps
+Steps:
 
-1. Write the adapter in `src/reframe/frames/<kind>.py`. `FolderFrame` and
-   `CozylaAdbFrame` are short examples.
+1. Write the adapter in `src/reframe/frames/<kind>.py`. `FolderFrame` is a short
+   example.
 2. Add the kind to `KINDS`, any new field to `FrameConfig`, and its checks to
    `validate()`.
 3. Build it in `build()`.
 4. Add it to `ADD_KINDS` and `FRAME_KINDS`, and its fields to the templates.
-5. If it provisions the frame, keep the same contract as `kiosk.py`: record the
-   original state and `save()` it before changing anything, make running setup
-   twice safe, report progress, and make restore put the frame back exactly.
-   Close adb when you're done.
-6. Update the README's "Add frames" section.
+5. Update the README's "Add frames" section.
 
 ### Tests
 
@@ -261,9 +324,10 @@ Run them with `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`
 - Unit-test the adapter without hardware: `check`, `put`, `remove`, and that
   `remove` refuses paths outside its folder.
 - Test the registry: adding the kind, validation errors, `build()`.
-- For provisioning, mock the shell (`Kiosk.sh` and `adb.run`) and check the
-  commands, that the original state is saved before the first change, and that
-  restore reverses it.
+- For a profile or provisioning, `FakeFrame` in `tests/test_profiles.py` stands
+  in for the frame's shell (`Kiosk.sh` and `adb.run`): give it your frame's
+  `getprop` values and files, and check that setup picks your profile, saves the
+  original state before the first change, and that restore reverses it.
 - For the web UI, follow `test_adding_a_cozyla_frame_sets_it_up_as_a_kiosk` in
   `tests/test_web.py`.
 - `tests/test_sync.py` shows the sync engine against `folder` frames.
