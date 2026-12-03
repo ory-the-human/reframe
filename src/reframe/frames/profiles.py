@@ -66,7 +66,7 @@ class Profile:
 COZYLA = Profile(
     id="cozyla",
     name="Cozyla CD-3X341F",
-    models=("Cozyla_CD_3X341F",),
+    models=("Cozyla CD-3X341F",),
     sdks=(23,),
     vendor_pkg="com.cozyla.frame",
     vendor_app="the Cozyla app",
@@ -81,10 +81,16 @@ DEFAULT = COZYLA  # frames whose record names no profile: every kiosk set up bef
 DEFAULT_SDK = 23
 
 
+def _model_key(model: str) -> str:
+    """Compares models without case, spaces, dashes or underscores: getprop says
+    "Cozyla CD-3X341F", `adb devices -l` says "Cozyla_CD_3X341F"."""
+    return re.sub(r"[^a-z0-9]", "", model.lower())
+
+
 def detect(model: str, sdk: str, manufacturer: str = "", release: str = "") -> Profile:
     """The profile for a frame's getprop values, or a FrameError saying it isn't supported."""
     for p in PROFILES.values():
-        if model.strip().lower() in (m.lower() for m in p.models) and sdk.strip() in (str(s) for s in p.sdks):
+        if _model_key(model) in (_model_key(m) for m in p.models) and sdk.strip() in (str(s) for s in p.sdks):
             return p
     what = " ".join(x for x in (manufacturer.strip(), model.strip()) if x) or "unknown model"
     supported = ", ".join(f"{p.name} ({', '.join(ANDROID[s].name for s in p.sdks)})" for p in PROFILES.values())

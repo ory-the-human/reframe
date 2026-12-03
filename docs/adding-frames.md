@@ -203,7 +203,7 @@ Everything reframe assumes about a model of frame is in one of three places:
 
   | Field | The Cozyla's | What it's for |
   |---|---|---|
-  | `models` | `Cozyla_CD_3X341F` | `getprop ro.product.model` values it matches |
+  | `models` | `Cozyla CD-3X341F` | `getprop ro.product.model` values it matches |
   | `sdks` | `23` | the Android versions (`ro.build.version.sdk`) it was tested on |
   | `vendor_pkg`, `vendor_app` | `com.cozyla.frame`, "the Cozyla app" | the frame's own app: recorded, turned off, kept off by the agent (`keep_disabled`) and turned back on at restore; the wording in the UI and messages |
   | `keep_alive_setting` | `kill_background_services_list` | Allwinner's background allow list. Setup writes it, the agent puts it back. `None` if the frame has none |

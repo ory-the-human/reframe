@@ -15,7 +15,7 @@ from reframe.frames.cozyla_adb import CozylaAdbFrame
 
 from test_sync import FakeSource
 
-COZYLA_PROPS = {"ro.product.model": "Cozyla_CD_3X341F", "ro.build.version.sdk": "23",
+COZYLA_PROPS = {"ro.product.model": "Cozyla CD-3X341F", "ro.build.version.sdk": "23",
                 "ro.product.manufacturer": "Cozyla", "ro.build.version.release": "6.0.1"}
 COZYLA_RC = "on boot\n    # setprop service.adb.tcp.port 1\n    setprop service.adb.tcp.port 5555\n"
 
@@ -117,7 +117,8 @@ class ProfileTest(unittest.TestCase):
             kiosk.deprovision(self.cfg, "f-1", "x:5555", state)
 
     def test_detect_picks_the_cozyla_and_refuses_the_rest(self):
-        self.assertIs(profiles.detect("Cozyla_CD_3X341F", "23\n"), profiles.COZYLA)
+        self.assertIs(profiles.detect("Cozyla CD-3X341F\n", "23\n"), profiles.COZYLA)
+        self.assertIs(profiles.detect("Cozyla_CD_3X341F", "23"), profiles.COZYLA)  # as adb devices -l spells it
         for model, sdk in (("Cozyla_CD_3X341F", "25"), ("Frameo_10", "23")):
             with self.assertRaisesRegex(FrameError, "docs/adding-frames.md"):
                 profiles.detect(model, sdk)
