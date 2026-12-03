@@ -185,7 +185,7 @@ class SyncTest(unittest.TestCase):
         self.source.content = {"a": ["v"]}
         self.source.videos = {"v"}
 
-        def fake(src, max_px):
+        def fake(src, max_px, multiple):
             dest = src.with_suffix(".conv.mp4")
             dest.write_text("converted")
             return dest

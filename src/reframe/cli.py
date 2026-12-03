@@ -212,6 +212,8 @@ def _show_frame(cfg: config.Config, f: registry.FrameConfig) -> None:
     print(f"{'target':>12}: {f.target}")
     print(f"{'albums':>12}: {', '.join(a['name'] for a in f.albums) or 'all'}")
     print(f"{'videos':>12}: {'converted' if frames.converts_videos(cfg, f) else 'as downloaded'}{' (this frame)' if f.display.get('convert_videos') else ''}")
+    own = " (this frame)" if f.display.get("photo_size") or f.display.get("video_multiple") else ""
+    print(f"{'size':>12}: {frames.photo_size(cfg, f)} px, videos in multiples of {frames.video_multiple(cfg, f)}{own}")
     if f.shows_slideshow:
         effective = frames.display_for(cfg, f)
         for flag, value in effective.items():
@@ -359,6 +361,8 @@ def cmd_sync(cfg: config.Config, args: argparse.Namespace) -> None:
         print(f"== {f['frame']}" + (f": {f['error']}" if f["error"] else ""))
         for a in f["albums"]:
             parts = [f"+{a['added']}", f"-{a['removed']}", f"{a['kept']} kept"]
+            if a.get("resized"):
+                parts.append(f"{a['resized']} resized")
             if a["waiting"]:
                 parts.append(f"{a['waiting']} missing, kept for now")
             if a["failed"]:

@@ -203,8 +203,11 @@ It also needs:
   Android 6 prints. Newer Android versions print other names.
 - The agent's adb handling expects the firmware to reopen adb at boot (on the
   Cozyla, `/init.sun8i.rc`).
-- `CozylaAdbFrame.max_px` (1280, for an 800×1280 panel) is the photo size for
-  every kiosk frame.
+- Kiosk frames without a reported screen size get Cozyla's photo size
+  (`CozylaAdbFrame.max_px`, 1280), and every `cozyla_adb` frame crops converted
+  videos to multiples of 32 (`COZYLA_VIDEO_MULTIPLE` in `frames/__init__.py`).
+  Agents that report the panel's size (`screen.width`/`height`) get photos sized
+  to it, and both can be set per frame (`photo_size`, `video_multiple`).
 - `cozyla_adb` frames push to a folder inside the Cozyla app's storage.
 - The UI and messages say "Cozyla frame" and "Restore the Cozyla app".
 
@@ -216,7 +219,9 @@ handle. Open an issue first, so we can agree on the shape before you write it.
 ### The pieces
 
 - **The interface:** `Frame` in `src/reframe/frames/base.py`. A frame has a
-  `kind`, a `max_px` (the longest edge worth downloading), and three methods:
+  `kind`, a `max_px` (the longest edge worth downloading; `build()` sets it from
+  `photo_size()`, which follows the frame's setting, its agent's report and
+  `default_photo_size()`), and three methods:
   `check()` (connect and describe the frame, or raise `FrameError`), `put()`
   (copy a file onto the frame and return where it lives) and `remove()` (delete
   something `put()` returned; missing is fine). The sync engine only calls these.

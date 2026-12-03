@@ -10,7 +10,7 @@ class FrameError(RuntimeError):
 
 class Frame(Protocol):
     kind: str
-    # Longest edge, in pixels, worth downloading for this display.
+    # Longest edge, in pixels, worth downloading for this display; build() sets it per frame.
     max_px: int
 
     def check(self) -> dict[str, str]:

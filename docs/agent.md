@@ -65,7 +65,7 @@ when `$AGENT_KEYSTORE` is unset, so a missing key in CI fails the build.
 - **Clock:** sets the frame's clock from the server's, since nothing else does on
   a kiosk frame.
 - **Health:** reports temperatures, CPU load, memory, storage, uptime and the
-  screen's state once a minute.
+  screen's state and size once a minute.
 - **Local slideshow:** keeps a copy of the frame's photos and plays the slideshow
   from the frame itself, so it keeps going while the server is off (below).
 - **Settings on the frame:** a small panel on the slideshow for the interval, sound
@@ -153,7 +153,7 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
   "cpus": 4,
   "memory": {"total_kb": 1015808, "available_kb": 420000},
   "storage": {"total_kb": 5200000, "free_kb": 3100000},
-  "screen": {"on": true, "why": "schedule", "lux": 40, "brightness": 180},
+  "screen": {"on": true, "why": "schedule", "lux": 40, "brightness": 180, "width": 800, "height": 1280},
   "foreground": "uk.nktnet.webviewkiosk",
   "fixes": [{"at": 1795000000, "what": "Turned the Cozyla app off again"}],
   "local_port": 1992,
@@ -162,7 +162,12 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
 ```
 
 - `temperatures` in °C, by sensor name. `screen.why`: what decided the screen's
-  state (`schedule`, `dark`, `touch`, `on`). `fixes` are only those since the last
+  state (`schedule`, `dark`, `touch`, `on`). `screen.width` and `screen.height` are
+  the panel's size in pixels, with the status and navigation bars
+  (`Display.getRealMetrics`), in the screen's current rotation; from the agent release
+  after 0.4.4. The server fits photos and videos to the longer side unless the frame's
+  "Photo size" is set, and ignores sizes that aren't whole numbers from 100 to 16384.
+  `fixes` are only those since the last
   report; `at` is a Unix time. A fix may have `detail` (text, kept up to 2000
   characters), shown folded under it on the frame's page.
 - `local_port`: sent once the agent can serve the slideshow itself (below).

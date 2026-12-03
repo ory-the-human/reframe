@@ -27,7 +27,7 @@ class Setting:
     label: str
     kind: str  # choice | switch | number | schedule
     default: str
-    group: str  # Slideshow | Videos | Screen
+    group: str  # Slideshow | Size | Videos | Screen
     applies: str = "all"  # all | slideshow | kiosk
     options: dict[str, str] = field(default_factory=dict)
     range: tuple[int, int] = (0, 0)
@@ -68,7 +68,8 @@ class Setting:
             try:
                 return max(low, min(high, int(value)))
             except ValueError:
-                return int(self.default)
+                # An empty default means "automatic": None, for the caller to work out.
+                return int(self.default) if self.default else None
         value = value if value in self.choices else self.default
         return value == "yes" if self.kind == "switch" else value
 
@@ -98,8 +99,14 @@ FRAME_SETTINGS = (
     Setting("display_sound", "Video sound", "switch", "no", "Slideshow", "kiosk"),
     Setting("display_volume", "Volume", "number", "50", "Slideshow", "kiosk", range=(0, 100), unit="%",
             hint="Also set on the frame: tap the slideshow, then the gear"),
+    Setting("photo_size", "Photo size", "number", "", "Size", range=(320, 7680), unit="pixels",
+            hint="The longest side photos and videos are fitted to. Leave empty for the frame's screen, "
+                 "when its agent reports it, else 1280 on Cozyla frames and 1920 on others"),
     Setting("convert_videos", "Convert videos for the screen", "switch", "yes", "Videos",
             hint="Re-encodes new videos to H.264 sized for the frame, so Cozyla frames play them cleanly"),
+    Setting("video_multiple", "Video sides in multiples of", "choice", "auto", "Videos",
+            options={"auto": "Automatic: 32 on Cozyla frames, else 2", **{n: n for n in ("2", "4", "8", "16", "32", "64")}},
+            hint="Converted videos are cropped to this; the Cozyla's video decoder needs 32"),
     Setting("screen_schedule", "Turn off at night", "schedule", "always", "Screen", "kiosk"),
     Setting("screen_dark", "Turn off when the room is dark", "switch", "yes", "Screen", "kiosk",
             hint="It comes back on when the room is lit; a touch wakes it for 5 minutes"),

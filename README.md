@@ -134,7 +134,13 @@ You can change:
 - **Slideshow:** seconds per photo, one photo or two side by side, orientation,
   shuffle, a blurred or black background, the date taken, and video sound and
   volume (kiosk frames).
-- **Videos:** re-encode videos to fit the frame's screen (on by default).
+- **Size:** the longest side photos and videos are fitted to. Left empty, it's
+  the screen's size as a kiosk frame reports it, else 1280 for Cozyla frames
+  and 1920 for others. When it changes, the next sync fetches the frame's
+  photos and videos again at the new size.
+- **Videos:** re-encode videos to fit the frame's screen (on by default), with
+  sides cropped to a multiple of 32 on Cozyla frames (their decoder needs it)
+  and of 2 on others.
 - **Screen** (kiosk frames): turn off at night, or when the room is dark.
 
 The defaults are in **Settings → Frame defaults**. Each frame can change them

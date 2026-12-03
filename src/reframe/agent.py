@@ -30,6 +30,7 @@ FIXES = 50
 FIX_DETAIL = 2000  # characters, e.g. the crash the slideshow check found
 LOCAL_HOST = "127.0.0.1"
 MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
+SCREEN_PX = (100, 16384)  # sane panel sides, in pixels
 
 
 def _file(cfg: Config, frame_id: str) -> Path:
@@ -139,6 +140,18 @@ def screenshot(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
 
 def load(cfg: Config, frame_id: str) -> Optional[dict[str, Any]]:
     return read_json(_file(cfg, frame_id))
+
+
+def screen_size(cfg: Config, frame_id: str) -> Optional[tuple[int, int]]:
+    """The panel's width and height in pixels, as the agent last reported them; None from agents that don't send it."""
+    screen = ((load(cfg, frame_id) or {}).get("latest") or {}).get("screen")
+    if not isinstance(screen, dict):
+        return None
+    size = screen.get("width"), screen.get("height")
+    low, high = SCREEN_PX
+    if all(isinstance(v, int) and not isinstance(v, bool) and low <= v <= high for v in size):
+        return size
+    return None
 
 
 def _num(value: Any) -> Optional[float]:
