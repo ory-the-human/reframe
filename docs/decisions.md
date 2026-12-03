@@ -202,3 +202,23 @@ photos they are.
   to restore anywhere.
 - A restore makes the sync state match the files on the server, since the sync
   trusts its state about what each frame holds.
+
+## 10. reframe is MIT-licensed (2026-12-02)
+
+**Decision.** reframe (the server, the frame agent, the NixOS module and the docs)
+is under the MIT license (`LICENSE`).
+
+**Why.** It's the simplest common license: anyone can use, change and share
+reframe, including in other projects, as long as they keep the notice. Nothing it
+uses forces another license: its Python dependencies are permissive (BSD, MIT,
+Apache-2.0, ZPL, MPL-2.0 for certifi), the agent uses no libraries, and Webview
+Kiosk (AGPL-3.0) is downloaded by each server from F-Droid, never shipped by us.
+AGPL would keep hosted forks of the auth broker open, but the broker doesn't exist
+yet and can get its own license when it does.
+
+**Consequences.**
+
+- The Docker image also holds software under other licenses, notably ffmpeg under
+  GPL-3.0-or-later. The README says where its source is; publishing the image
+  means keeping that source available.
+- Contributions are accepted under the same license, without a sign-off or CLA.
