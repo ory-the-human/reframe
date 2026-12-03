@@ -40,6 +40,9 @@
   {{ spark(h, "mem", "Memory", "%", "%.0f") }}
   {{ spark(h, "lux", "Room light", " lux", "%.0f") }}
 </div>
-{% for f in h.fixes %}{{ row("Watchdog fix", f.what, value=clock(f.at)) }}{% endfor %}
+{% for f in h.fixes %}
+{{ row("Watchdog fix", f.what, value=clock(f.at)) }}
+{% if f.detail %}{% call row("Details") %}<details><summary>Show</summary><pre>{{ f.detail }}</pre></details>{% endcall %}{% endif %}
+{% endfor %}
 {% endif %}
 {% endmacro %}

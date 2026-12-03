@@ -61,6 +61,7 @@ public class AgentService extends Service {
     private Watchdog watchdog;
     private Updater updater;
     private Mirror mirror;
+    private LocalServer localServer;
 
     @Override
     public void onCreate() {
@@ -77,12 +78,17 @@ public class AgentService extends Service {
         } catch (Exception ignored) {
         }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+        screen = new Screen(power);
+        // First: at boot the kiosk is already waiting for the slideshow.
+        mirror = new Mirror(this);
+        localServer = new LocalServer(mirror, new Wifi(this), screen);
+        localServer.start();
         // The frame is always plugged in; staying awake keeps the light sensor and
         // the schedule running while the screen is off.
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
         wakeLock.acquire();
-        screen = new Screen(power);
         config = loadConfig();
+        loadPendingFixes();
         updater = new Updater(this, prefs());
 
         thread = new HandlerThread(TAG);
@@ -115,7 +121,44 @@ public class AgentService extends Service {
             }
 
             public void fixed(String what) {
-                addFix(what, System.currentTimeMillis() / 1000);
+                addFix(what, System.currentTimeMillis() / 1000, null);
+            }
+
+            public void fixed(String what, String detail) {
+                addFix(what, System.currentTimeMillis() / 1000, detail);
+            }
+
+            public long lastSlideshowRequest() {
+                return localServer.lastSlideshowRequest;
+            }
+
+            public boolean slideshowReady() {
+                return mirror.ready();
+            }
+
+            public void screenshot(final byte[] png) {
+                final String server = prefs().getString("server", null), key = prefs().getString("key", null);
+                if (server == null || key == null) return;
+                new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            Screenshot.upload(server, key, png);
+                        } catch (Exception e) {
+                            Log.w(TAG, "screenshot failed: " + e);
+                        }
+                    }
+                }, TAG + "-screenshot").start();
+            }
+
+            public void reboot(final String why) {
+                addFix(why, System.currentTimeMillis() / 1000, null);
+                handler.post(new Runnable() {
+                    public void run() {
+                        talkToServer();
+                        savePendingFixes();
+                        Root.run("reboot");
+                    }
+                });
             }
         });
         watchdogThread = new HandlerThread(TAG + "-watchdog");
@@ -131,9 +174,7 @@ public class AgentService extends Service {
                 watchdogHandler.postDelayed(this, Watchdog.CHECK_MS);
             }
         }, Watchdog.CHECK_MS);
-        mirror = new Mirror(this);
         new Thread(mirror, TAG + "-mirror").start();
-        new LocalServer(mirror, new Wifi(this), screen).start();
         handler.post(tick);
         Log.i(TAG, "agent " + version + " started");
     }
@@ -299,20 +340,37 @@ public class AgentService extends Service {
         SimpleDateFormat set = new SimpleDateFormat("MMddHHmmyyyy.ss", Locale.US);
         set.setTimeZone(TimeZone.getTimeZone("UTC"));
         if (Root.run("date -u " + set.format(new Date(serverMs))) != null) {
-            addFix("Set the clock from the server (it was " + describe(off) + ")", serverMs / 1000);
+            addFix("Set the clock from the server (it was " + describe(off) + ")", serverMs / 1000, null);
         }
     }
 
-    /** Something the agent put right, for the next report. */
-    private synchronized void addFix(String what, long at) {
+    /** Something the agent put right, for the next report; `detail` (may be null) is shown folded under it. */
+    private synchronized void addFix(String what, long at, String detail) {
         Log.i(TAG, what);
         try {
             JSONObject fix = new JSONObject();
             fix.put("at", at);
             fix.put("what", what);
+            if (detail != null) fix.put("detail", detail);
             fixes.put(fix);
         } catch (Exception ignored) {
         }
+    }
+
+    /** Fixes not sent before a reboot go into the first report after it. */
+    private synchronized void savePendingFixes() {
+        if (fixes.length() > 0) prefs().edit().putString("pending_fixes", fixes.toString()).commit();
+    }
+
+    private synchronized void loadPendingFixes() {
+        String saved = prefs().getString("pending_fixes", null);
+        if (saved == null) return;
+        try {
+            JSONArray pending = new JSONArray(saved);
+            for (int i = 0; i < pending.length(); i++) fixes.put(pending.get(i));
+        } catch (Exception ignored) {
+        }
+        prefs().edit().remove("pending_fixes").apply();
     }
 
     private static String describe(long offMs) {

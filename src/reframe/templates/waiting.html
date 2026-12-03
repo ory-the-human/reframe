@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>reframe</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+    body { display: flex; flex-direction: column; align-items: center; justify-content: center;
+           font-family: system-ui, -apple-system, "Roboto", sans-serif; color: #bbb; text-align: center; }
+    #box { opacity: 0; transition: opacity 1s; padding: 0 32px; }
+    #box.shown { opacity: 1; }
+    svg { width: 96px; height: 96px; }
+    p { margin: 20px 0 0; font-size: 28px; }
+    #more { font-size: 18px; color: #888; max-width: 560px; visibility: hidden; }
+  </style>
+</head>
+<body>
+<div id="box">
+  <svg viewBox="0 0 28 28" aria-hidden="true"><defs><linearGradient id="g" x1=".25" y1=".07" x2=".75" y2=".93"><stop offset="0" stop-color="#9db8e6"/><stop offset="1" stop-color="#5b6fa8"/></linearGradient></defs><rect width="28" height="28" rx="7" fill="url(#g)"/><rect x="9" y="8" width="10" height="12" rx="1.5" fill="none" stroke="#1b1d23" stroke-width="2"/></svg>
+  <p>Starting…</p>
+  <p id="more">$more</p>
+</div>
+<script>
+  // The kiosk's home page: shown until the slideshow answers, then replaced by it.
+  var target = $target;
+  setTimeout(function () { document.getElementById("box").className = "shown"; }, 1500);
+  setTimeout(function () { document.getElementById("more").style.visibility = "visible"; }, 60000);
+  function probe() {
+    var abort = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (abort) abort.abort(); }, 5000);
+    fetch(target, { mode: "no-cors", cache: "no-store", signal: abort ? abort.signal : undefined })
+      .then(function () { clearTimeout(timer); location.replace(target); })
+      .catch(function () { clearTimeout(timer); setTimeout(probe, 2000); });
+  }
+  probe();
+</script>
+</body>
+</html>

@@ -275,6 +275,8 @@ def cmd_health(cfg: config.Config, args: argparse.Namespace) -> None:
                 print(f"{key:>10}: {value}")
         for fix in h["fixes"]:
             print(f"{'fixed':>10}: {agent.clock(fix['at'])} {fix['what']}")
+            for line in (fix.get("detail") or "").splitlines():
+                print(f"{'':>12}{line}")
 
 
 def cmd_agent(cfg: config.Config, args: argparse.Namespace) -> None:

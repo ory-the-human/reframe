@@ -1,10 +1,12 @@
 """The agent endpoints for the local slideshow, settings set on the frame, screenshots and reboots. Run: python -m unittest"""
 
+import base64
 import os
 import tempfile
 import unittest
 
 from reframe import agent, config, web
+from reframe.frames import kiosk as kiosk_module
 from reframe.frames import registry
 
 
@@ -52,9 +54,48 @@ class AgentTest(unittest.TestCase):
         reply = self.report({"local_port": 1992})
         after = kiosk()
         self.assertEqual(after["kiosk"]["home_url"], "http://127.0.0.1:1992/show/showkey")
-        self.assertEqual(after["kiosk"]["settings"]["web_content.home_url"], "http://127.0.0.1:1992/show/showkey")
+        self.assertEqual(before["kiosk"]["settings"]["web_content.home_url"], kiosk_module.waiting_url("http://server:1992/show/showkey"))
+        self.assertEqual(after["kiosk"]["settings"]["web_content.home_url"], kiosk_module.waiting_url("http://127.0.0.1:1992/show/showkey"))
+        self.assertEqual(after["kiosk"]["settings"]["web_lifecycle.refresh_on_loading_error_interval_seconds"], 10)
         self.assertNotEqual(after["version"], before["version"])
         self.assertEqual(reply["config_version"], after["version"])
+
+    def test_kiosk_home_is_a_waiting_page_for_the_slideshow(self):
+        url = kiosk_module.waiting_url("http://127.0.0.1:1992/show/showkey")
+        # Webview Kiosk's own check for data: URLs (inputValidation.kt, 0.26.28).
+        self.assertRegex(url, r"^data:(?:[a-zA-Z0-9!#$&.+\-^_]+/[a-zA-Z0-9!#$&.+\-^_]+)?(?:;base64)?,.*")
+        self.assertTrue(url.startswith("data:text/html;base64,"))
+        self.assertLess(len(url), 8192)
+        page = base64.b64decode(url.split(",", 1)[1]).decode()
+        self.assertIn('var target = "http://127.0.0.1:1992/show/showkey";', page)
+        self.assertIn("unplug the frame", page)
+        self.assertNotIn("$", page)
+        server = base64.b64decode(kiosk_module.waiting_url("http://server:1992/show/showkey").split(",", 1)[1]).decode()
+        self.assertIn("Waiting for the reframe server at server:1992", server)
+        odd = base64.b64decode(kiosk_module.waiting_url('http://h/show/a"</script>').split(",", 1)[1]).decode()
+        self.assertIn('"http://h/show/a\\"<\\/script>"', odd)
+
+    def test_frame_page_still_names_where_the_slideshow_plays(self):
+        os.environ["WEB_PASSWORD"] = "pw"
+        self.client.post("/login", data={"password": "pw"})
+        self.assertIn("Played from this server", self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True))
+        self.report({"local_port": 1992})
+        self.assertIn("Played from the frame&#39;s own copy", self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True))
+
+    def test_fix_details_are_kept_and_shown(self):
+        crash = "2026-12-02 10:00:00 data_app_crash (text, 99 bytes)\nProcess: uk.nktnet.webviewkiosk\n<b>" + "x" * 3000
+        self.report({"fixes": [
+            {"at": 1795000000, "what": "The slideshow had stopped; restarted the kiosk", "detail": crash},
+            {"at": 1795000001, "what": "Turned com.cozyla.frame off again", "detail": 5},
+        ]})
+        fixes = agent.health(self.cfg, self.frame)["fixes"]
+        self.assertEqual(len(fixes[1]["detail"]), agent.FIX_DETAIL)
+        self.assertNotIn("detail", fixes[0])
+        os.environ["WEB_PASSWORD"] = "pw"
+        self.client.post("/login", data={"password": "pw"})
+        page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
+        self.assertIn("The slideshow had stopped; restarted the kiosk", page)
+        self.assertIn("Process: uk.nktnet.webviewkiosk\n&lt;b&gt;", page)
 
     def test_screenshot_is_flagged_once_and_stored(self):
         self.client.post(f"/frames/{self.frame.id}/screenshot")
