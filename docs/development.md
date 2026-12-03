@@ -10,6 +10,7 @@ Notes for working on reframe. To install and use it, see the [README](../README.
 - [hosted-auth.md](hosted-auth.md): the planned hosted Google sign-in.
 - [agent.md](agent.md): the Android app on kiosk frames.
 - [cozyla-frame.md](cozyla-frame.md): what we found on the Cozyla frames.
+- [adding-frames.md](adding-frames.md): how to add support for another brand of frame.
 
 ## Run from source
 
@@ -43,7 +44,8 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
 - Source: implement `Source` from `src/reframe/sources/base.py` and register it
   in `src/reframe/sources/__init__.py`.
 - Frame: implement `Frame` from `src/reframe/frames/base.py` and register it in
-  `src/reframe/frames/__init__.py`.
+  `src/reframe/frames/__init__.py`. For another brand of frame, start with
+  [adding-frames.md](adding-frames.md).
 
 ## Frame agent
 
