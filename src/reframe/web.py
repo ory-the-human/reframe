@@ -217,6 +217,8 @@ def settings():
         listing=_last_listing,
         latest_diff=snapshots.diff_latest(cfg),
         checked=updates.status(cfg),
+        agent_version=kiosk.agent_release(cfg)["version"],
+        agent_local=bool(os.environ.get("AGENT_APK")),
         backups=backups.status(cfg),
         backup_key=backups.key(cfg),
         backup_choices=config.BACKUP_KEEP_CHOICES,

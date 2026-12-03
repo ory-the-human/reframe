@@ -11,6 +11,8 @@
 
 {% set last = ("Last checked " ~ duration(now - checked.checked_at) ~ " ago" ~ (", failed: " ~ checked.error if checked.error else "")) if checked.checked_at else "Not checked yet" %}
 {% call group("Updates", footer="Only asks GitHub for the list of reframe releases; nothing about you or your frames is sent.") %}
+  {{ row("reframe", ("Version " ~ checked.server.version ~ " is available") if checked.server else none, value=checked.running) }}
+  {{ row("Kiosk frame agent", "A local build (AGENT_APK)" if agent_local else none, value=agent_version) }}
   {{ toggle(here, "Check for updates", "check_updates", cfg.check_updates == "yes", subtitle="Once a day. " ~ last) }}
   {{ toggle(here, "Update kiosk frames automatically", "auto_update_agent", cfg.auto_update_agent == "yes",
             subtitle="Installs new agent releases that work with this server version. Needs Check for updates.") }}
