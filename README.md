@@ -301,4 +301,5 @@ While the OAuth app is in testing, Google's sign-in expires after 7 days.
 ## Development
 
 To build from source, run the tests, or work on reframe, see
-[docs/development.md](docs/development.md).
+[docs/development.md](docs/development.md). To add support for another brand
+of frame, see [docs/adding-frames.md](docs/adding-frames.md).
