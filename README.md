@@ -29,7 +29,7 @@ Create a folder, and in it a `docker-compose.yml`:
 ```yaml
 services:
   reframe:
-    image: ghcr.io/ory-the-human/reframe:0.1.7
+    image: ghcr.io/ory-the-human/reframe:0.1.8
     container_name: reframe
     environment:
       WEB_PASSWORD: choose-a-password
