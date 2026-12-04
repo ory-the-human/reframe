@@ -6,6 +6,9 @@ services:
     env_file: .env
     ports:
       - "1992:1992"   # web UI for setup and sign-in
+    # Discovery (Home Assistant finding reframe over mDNS) needs the host's
+    # network. Use this instead of `ports:`; DISCOVERY=0 turns it off.
+    # network_mode: host
     volumes:
       # Holds settings, frames, album links, local albums' photos, the copies
       # browser and kiosk frames play, sync state and backups (backups/).

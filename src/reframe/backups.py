@@ -42,7 +42,8 @@ KEEP = {"full": (7, 4, 3), "one": (1, 1, 1)}
 KINDS = {"auto": "Automatic", "manual": "Manual", "pre-restore": "Before restoring"}
 
 # Everything a backup holds besides photos and state.sqlite.
-FILES = ("settings.json", "frames.json", "albums.json", "local_albums.json", "token.json", "device.json", "updates.json")
+FILES = ("settings.json", "frames.json", "albums.json", "local_albums.json", "token.json", "device.json", "updates.json",
+         "server.json", "api_tokens.json")
 DIRS = ("kiosk", ".android")  # every file in them: the kiosk app's original settings, adb's key
 
 ID = re.compile(r"\d{8}T\d{6}Z(-\d+)?")

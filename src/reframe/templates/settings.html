@@ -18,6 +18,30 @@
             subtitle="Installs new agent releases that work with this server version. Needs Check for updates.") }}
 {% endcall %}
 
+{% call group("API tokens", id="api-tokens", footer="A token lets Home Assistant or a script use reframe's JSON API (/api/v1) without your password. It can't open the web UI. Revoke a token you no longer use.") %}
+  {% for t in api_tokens %}
+  {% call row(t.name, "Created " ~ when(t.created) ~ ". " ~ (("Last used " ~ when(t.last_used)) if t.last_used else "Not used yet") ~ ".") %}
+    {{ button("Revoke…", action=url_for('token_revoke'), style="danger", fields={"name": t.name},
+              confirm="Revoke the token " ~ t.name ~ "? Anything that uses it stops working.") }}
+  {% endcall %}
+  {% else %}
+  {{ row("No API tokens yet") }}
+  {% endfor %}
+{% endcall %}
+{% call buttons() %}{{ button("New token…", dialog="token-new") }}{% endcall %}
+
+{% call dialog("token-new", "New API token", action=url_for('token_create'), submit="Create") %}
+  {% call group() %}{{ text_row("Name", "name", placeholder="Home Assistant") }}{% endcall %}
+{% endcall %}
+
+{% if new_token %}
+{% call dialog("token-made", "API token " ~ new_token.name) %}
+  <p>Copy the token now. reframe keeps only a fingerprint of it, so it can't show it again.</p>
+  <p><code class="token" id="token-text">{{ new_token.token }}</code></p>
+  <div class="buttons"><button type="button" class="btn" id="token-copy">Copy</button></div>
+{% endcall %}
+{% endif %}
+
 {% set b = backups %}
 {% if b.last and b.last.error %}{% set last_backup = "The last backup failed: " ~ b.last.error %}
 {% elif b.backups %}{% set last_backup = "Last backup: " ~ when(b.backups[0].created) ~ ", " ~ size(b.total_bytes) ~ " in all." %}
@@ -73,23 +97,34 @@
 
 <script>
   (function () {
-    var copy = document.getElementById("backup-key-copy");
-    copy.onclick = function () {
-      var text = document.getElementById("backup-key-text"), ok = false;
-      // Plain http isn't a secure context, so navigator.clipboard is often missing.
-      if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(text.textContent);
-        ok = true;
-      } else {
-        var range = document.createRange();
-        range.selectNodeContents(text);
-        getSelection().removeAllRanges();
-        getSelection().addRange(range);
-        try { ok = document.execCommand("copy"); } catch (e) {}
-      }
-      copy.textContent = ok ? "Copied" : "Press ⌘C or Ctrl+C";
-      if (ok) fetch("{{ url_for('backup_key_saved') }}", { method: "POST" });
-    };
+    function copier(button, text, done) {
+      button.onclick = function () {
+        var ok = false;
+        // Plain http isn't a secure context, so navigator.clipboard is often missing.
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text.textContent);
+          ok = true;
+        } else {
+          var range = document.createRange();
+          range.selectNodeContents(text);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          try { ok = document.execCommand("copy"); } catch (e) {}
+        }
+        button.textContent = ok ? "Copied" : "Press ⌘C or Ctrl+C";
+        if (ok && done) done();
+      };
+    }
+    copier(document.getElementById("backup-key-copy"), document.getElementById("backup-key-text"), function () {
+      fetch("{{ url_for('backup_key_saved') }}", { method: "POST" });
+    });
+    var made = document.getElementById("token-made");
+    if (made) {
+      // This page answers the POST that made the token; forms on it go back to Settings.
+      history.replaceState(null, "", "{{ here }}#api-tokens");
+      copier(document.getElementById("token-copy"), document.getElementById("token-text"));
+      made.showModal();
+    }
 
     document.getElementById("restore-start").onclick = function () {
       var file = document.getElementById("restore-file").files[0];

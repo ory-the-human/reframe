@@ -17,6 +17,7 @@ dependencies = [
     "waitress>=3.0",
     "pillow>=10",
     "cryptography>=42",
+    "zeroconf>=0.132",
 ]
 
 [project.scripts]
