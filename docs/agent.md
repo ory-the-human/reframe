@@ -405,7 +405,10 @@ reports 0.5.0 or later, and the ping makes it take effect within a few seconds.
     time if the page's is before 2024. The same `id` keeps its `since`.
 - `paused`: whether the page is paused by the owner, as it last said; `null` before it
   has. The server's view shows its own `paused` (the owner's choice), not this.
-- A change of either makes the agent check in (within the 2-second limit).
+- A change of `paused` makes the agent check in (within the 2-second limit), and so
+  does the item that comes on screen within 15 s of a next or previous. A photo changing
+  by itself doesn't: the next minute's report carries it, so `showing` can be up to a
+  minute old.
 
 ### Between the page and the agent: `POST /show/<key>/screen`
 
