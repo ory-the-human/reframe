@@ -39,13 +39,14 @@ a client can tell a revoked token from a good one.
 
   Codes: `bad_request`, `invalid` (a value the web UI would refuse too),
   `unauthorized` (401), `cross_origin` (403), `not_found`, `method_not_allowed`,
-  `conflict`, `busy`, `kiosk`, `no_agent`, `agent_too_old`, `no_update` (409),
+  `conflict`, `busy`, `kiosk`, `no_agent`, `agent_too_old`, `no_control`, `no_update` (409),
   `json_required` (415), `server_error` (500).
 - **Times** are Unix timestamps in seconds.
 - **Polling.** `GET /api/v1/state` returns everything in one reply. Every JSON GET
   reply has an `ETag`. Send it back as `If-None-Match`, and you get a bare `304` while
-  nothing has changed. Kiosk frames report once a minute, and each report changes
-  the state, so with kiosk frames about half of 30-second polls still get a full reply.
+  nothing has changed. Kiosk frames report once a minute, and also each time their
+  slideshow shows a new photo (from agent 0.5.0); each report changes the state, so with
+  kiosk frames most polls still get a full reply.
 
 ## Discovery
 
@@ -143,6 +144,8 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
   },
   "screen": {"on": false, "why": "hold", "text": "Off: held by hand until the schedule changes",
              "hold": {"id": "h-5f2a9c", "on": false, "until": null}, "hand_control": true},
+  "slideshow": {"control": true, "paused": false,
+                "showing": {"id": "AF1Qip….1280.jpg", "kind": "photo", "since": 1764700080, "url": "/api/v1/frames/f-3a9c01/showing"}},
   "screenshot": {"at": 1764690000.0, "requested": false},
   "reboot_requested": false,
   "slideshow_url": "http://192.168.1.10:1992/show/…",
@@ -171,6 +174,15 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
   - `hold`: the screen held on or off by hand (below), or null. `until` is a Unix
     time, or null for "until the schedule next changes".
   - `hand_control`: whether the screen can be held on or off: from agent 0.5.0.
+- `slideshow`: the slideshow on a kiosk frame.
+  - `control`: whether it can be paused and moved (below): kiosk frames from agent
+    0.5.0. False for every other frame, and then `paused` is false and `showing` null.
+  - `paused`: whether the owner paused it. It stays paused, also across reboots of the
+    frame, until it's played again. The frame stands still within a few seconds.
+  - `showing`: what's on screen as the frame last reported it, or null until it does.
+    `id` is the file's name on the frame, `kind` is `photo` or `video`, `since` when it
+    came on screen (a Unix time) and `url` the image (below). It stays as it was while
+    the screen is off or the frame is offline; check `screen` and `agent.online`.
 - `screenshot`: when the last screenshot arrived, and whether one has been asked
   for. Null for frames without an agent.
 - `check`: the result of the last connection check since the server started.
@@ -208,6 +220,15 @@ source couldn't be asked; the list then has local albums only.
 ### `GET /api/v1/frames/<id>/screenshot.png`
 
 The latest screenshot as a PNG, or 404 when there's none.
+
+### `GET /api/v1/frames/<id>/showing`
+
+The photo on screen as a JPEG, at most 1280 px on its longer side; for a video, a still
+from it. It's made from the server's own copy, so it's there while the frame is offline
+too. It has an `ETag`: send it back as `If-None-Match` to get a bare `304` while the
+image is the same. 404 when nothing is known (`slideshow.showing` is null), or the file
+is no longer on the frame. The URL stays the same; poll it when `showing.id` or
+`showing.since` changes.
 
 ### `GET /api/v1/frames/<id>/kiosk`
 
@@ -252,6 +273,28 @@ up within a few seconds.
 Frames without an agent get a 409 `no_agent`, and frames whose agent is older than
 0.5.0 a 409 `agent_too_old` (see `screen.hand_control`). An `until` that has passed
 gets a 400 `invalid`.
+
+### `POST /api/v1/frames/<id>/slideshow`
+
+```json
+{"action": "pause"}
+```
+
+`action` is one of:
+
+- `pause`: the slideshow stops moving on, and a video stands still, until `play`. The
+  server keeps the pause, so it lasts across reboots of the frame. Pausing a paused
+  slideshow changes nothing.
+- `play`: it goes on.
+- `next`, `previous`: one photo on or back. A paused slideshow moves and stays paused.
+  Each is done once; one the frame doesn't pick up within a minute (it's offline) is
+  dropped.
+
+Returns 202 `{"requested": true}`; the frame acts within a few seconds, and `slideshow`
+shows the result once it reports. 409 `no_control` for frames where
+`slideshow.control` is false, 400 `bad_request` for another action. The screen being off
+also stops the slideshow, separately: playing doesn't turn the screen on (see `PUT
+…/screen`).
 
 ### `POST /api/v1/frames/<id>/albums`
 

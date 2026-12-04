@@ -43,6 +43,8 @@ class FrameConfig:
     agent_key: str = ""
     # The screen held on or off by hand (agent.py): {"id", "on", "until"}, or None.
     hold: Optional[dict[str, Any]] = None
+    # The owner paused the kiosk's slideshow (agent.py).
+    paused: bool = False
 
     @property
     def is_kiosk(self) -> bool:
@@ -176,9 +178,17 @@ def update(cfg: Config, frame: FrameConfig) -> None:
 
 def set_hold(cfg: Config, frame: FrameConfig, hold: Optional[dict[str, Any]]) -> None:
     """Saves only the hold, on a fresh copy, so a stale `frame` doesn't undo other edits."""
-    frame.hold = hold
+    _set_field(cfg, frame, "hold", hold)
+
+
+def set_paused(cfg: Config, frame: FrameConfig, paused: bool) -> None:
+    _set_field(cfg, frame, "paused", paused)
+
+
+def _set_field(cfg: Config, frame: FrameConfig, name: str, value: Any) -> None:
+    setattr(frame, name, value)
     fresh = find(load_all(cfg), frame.id)
-    fresh.hold = hold
+    setattr(fresh, name, value)
     update(cfg, fresh)
 
 

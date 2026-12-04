@@ -6,7 +6,7 @@ adb hangs now and then until the frame is power-cycled.
 
 **Status:** the server side is done (settings, the two endpoints below, the health
 pages and CLI). The app (`agent/`) runs the screen schedule, dark-room sleep, the
-owner's hand control of the screen and brightness, the clock, the watchdog and health
+owner's hand control of the screen and brightness, slideshow control, the clock, the watchdog and health
 reports, and kiosk setup installs it.
 
 ## Building and releasing
@@ -82,7 +82,9 @@ when `$AGENT_KEYSTORE` is unset, so a missing key in CI fails the build.
 - **Health:** reports temperatures, CPU load, memory, storage, uptime and the
   screen's state and size once a minute.
 - **Local slideshow:** keeps a copy of the frame's photos and plays the slideshow
-  from the frame itself, so it keeps going while the server is off (below).
+  from the frame itself, so it keeps going while the server is off (below). From agent
+  0.5.0 it reports what's on screen, and the owner can pause it and move it on or back
+  (see "Slideshow control").
 - **Settings on the frame:** a small panel on the slideshow for the interval, sound
   and Wi-Fi (below).
 - **Screenshots:** sends a picture of the screen when asked from the frame's page (below).
@@ -152,6 +154,7 @@ testing by hand). A wrong or missing key gets `401`.
   `dark_seconds`, and back on when it's lit again. Outside the schedule's hours the
   screen stays off whatever the light. A touch turns it on for 5 minutes at any time.
 - `hold` and `brightness` (from server 0.1.9): see "Hand control and pings".
+- `slideshow` (from server 0.1.9): `{"paused": false}`; see "Slideshow control".
 - `kiosk.settings` are the kiosk's `shared_prefs/user_settings.xml` keys and values
   (without its password); `kiosk` is `null` when the frame isn't a kiosk.
 - `keep_disabled`, `keep_alive_setting` and `close_adb` come from the frame's
@@ -185,6 +188,7 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
   "storage": {"total_kb": 5200000, "free_kb": 3100000},
   "screen": {"on": true, "why": "schedule", "hold": null, "hold_ended": null, "lux": 40, "brightness": 180,
              "width": 800, "height": 1280},
+  "slideshow": {"showing": {"id": "AF1Qip….1280.jpg", "kind": "photo", "since": 1795000000}, "paused": false},
   "foreground": "uk.nktnet.webviewkiosk",
   "fixes": [{"at": 1795000000, "what": "Turned the Cozyla app off again"}],
   "local_port": 1992,
@@ -208,15 +212,18 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
 - `local_port`: sent once the agent can serve the slideshow itself (below).
 - `events_port`: sent once the agent listens for the server's ping (from agent 0.5.0;
   see "Hand control and pings").
+- `slideshow` (from agent 0.5.0): what the slideshow page shows; see "Slideshow control".
 - `ip`: the frame's Wi-Fi IPv4 address (from agent 0.4.2). The server keeps the frame's adb
   address current from it, keeping the port (default 5555).
 - The reply is `{"ok": true, "config_version": "…"}`. When that differs from the
   agent's, it fetches the config again, so settings changes arrive within a minute.
-  It has `"screenshot": true` when a screenshot was asked for, and `"reboot": true`
-  when a reboot was (below).
+  It has `"screenshot": true` when a screenshot was asked for, `"reboot": true`
+  when a reboot was (below), and `slideshow_actions` when the owner asked for the next or
+  previous photo (see "Slideshow control").
 
 The server keeps the latest report, 12 hours of history (temperature, load, memory,
-screen) and the last 50 fixes per frame in `/data/agents/<frame id>.json`. A frame
+screen; at most one sample every 50 s, since reports come more often while things
+change) and the last 50 fixes per frame in `/data/agents/<frame id>.json`. A frame
 counts as offline after 3 minutes without a report.
 
 ## Hand control and pings (agent 0.5.0, server 0.1.9)
@@ -237,8 +244,11 @@ reach the frame within a second or two, because the server pings it.
 - The agent also checks in again, within the same rate limit, after any check-in that
   brought a new config (that report still had the old state), and whenever the screen's
   state differs from the last report: it turned on or off, its `why` changed (a touch, the
-  dark, the schedule), a hold started or ended, or the brightness changed. So the server
-  sees the result of a change within a few seconds, wherever it came from.
+  dark, the schedule), a hold started or ended, or the brightness changed; and whenever
+  the slideshow's state differs (what it shows, or its pause; see "Slideshow control").
+  So the server sees the result of a change within a few seconds, wherever it came from.
+  Only the server's ping and a new config also start a copy round; the agent's own
+  changes don't.
 - **Rate limit:** at most one check-in every 2 seconds. Pokes that arrive in that window
   lead to a single check-in when it ends.
 - **No authentication:** a forged poke can only cause a check-in with the server the
@@ -248,8 +258,8 @@ reach the frame within a second or two, because the server pings it.
   A failed ping costs nothing: the frame still checks in every `report_seconds`.
 - **When the server pings:** after
   - any change to the frame's config: its settings, the server-wide defaults, a hold,
-    or anything else that changes `version`;
-  - a screenshot or reboot request;
+    a pause, or anything else that changes `version`;
+  - a screenshot, reboot, next or previous request;
   - a sync that changed the frame's files.
 
   Pings to one frame within 300 ms are merged into one.
@@ -346,6 +356,85 @@ How agent 0.5.0 fills in what the above leaves open:
   retrying a failed write after a minute. Going back to `null` leaves the brightness
   and the automatic mode as they are.
 
+## Slideshow control (agent 0.5.0, server 0.1.9)
+
+The frame says what its slideshow shows, and the owner can pause it, play it again and
+move it to the next or previous photo, from the frame's page, the JSON API or Home
+Assistant. Like hand control, the server offers this only for kiosk frames whose agent
+reports 0.5.0 or later, and the ping makes it take effect within a few seconds.
+
+### In the config: `slideshow.paused`
+
+```json
+"slideshow": {"paused": true}
+```
+
+- The owner's pause. The server keeps it (`paused` in the frame's record), so it lasts
+  across reboots of the frame until the owner plays the slideshow again. Changing it
+  changes the config's `version`, so the ping brings it.
+- While paused, the page doesn't move on by itself and a video stands still. Swipes on
+  the frame, and next and previous from the owner, still move it, and it stays paused.
+- It's apart from the screen being off: the page also stands still while the screen is
+  off, as before, and goes on when it's back on only if the owner hasn't paused it.
+- Agents before 0.5.0 ignore it.
+
+### In the report reply: `slideshow_actions`
+
+```json
+{"ok": true, "config_version": "…", "slideshow_actions": [{"id": "a-3f9c01", "action": "next"}]}
+```
+
+- Each next or previous the owner asked for since the last report, oldest first:
+  `action` is `next` or `previous`. The server gives each one out once and then forgets
+  it, like screenshots and reboots, and drops one the frame hasn't checked in for within
+  60 s. It keeps at most 10.
+- The agent keeps the last 50 ids and ignores one it has had. It hands each one to the
+  page once, at the page's next poll, and drops one the page hasn't fetched within 30 s.
+
+### In the report: `slideshow`
+
+```json
+"slideshow": {"showing": {"id": "AF1Qip….1280.jpg", "kind": "photo", "since": 1795000000}, "paused": true}
+```
+
+- `showing`: what's on screen, as the page last said, or `null` before it has.
+  - `id` is the file's name in the playlist (`items[].name`). With two photos side by
+    side, it's the first.
+  - `kind` is `photo` or `video`.
+  - `since` is when it came on screen (Unix time), as the page says; the agent's own
+    time if the page's is before 2024. The same `id` keeps its `since`.
+- `paused`: whether the page is paused by the owner, as it last said; `null` before it
+  has. The server's view shows its own `paused` (the owner's choice), not this.
+- A change of either makes the agent check in (within the 2-second limit).
+
+### Between the page and the agent: `POST /show/<key>/screen`
+
+The page's 2-second poll (above, "Screen off") is a POST from agent 0.5.0, and the page
+also sends it at once when a new photo comes on screen and when its pause changes:
+
+```json
+{"showing": {"id": "AF1Qip….1280.jpg", "kind": "photo", "since": 1795000000}, "paused": false}
+```
+
+The agent answers
+
+```json
+{"on": true, "paused": true, "actions": [{"id": "a-3f9c01", "action": "next"}]}
+```
+
+`paused` is the config's, and `actions` are the nexts and previouses not yet handed to
+the page. The page does each id once. Older agents answer the POST as they did the GET
+(`{"on": …}`), so a new page works with them, without control. In a browser the page
+doesn't poll at all.
+
+### On the server
+
+- The image on screen (`GET /api/v1/frames/<id>/showing`, docs/api.md) is made from the
+  server's own copy of the file in `/data/frames/<frame id>/`: a JPEG at most 1280 px on
+  its longer side, and for a video a still from 1 s in (by ffmpeg), kept in
+  `/data/thumbs/`. The frame uploads nothing.
+- The next and previous waiting for a frame are in `/data/agents/<frame id>-slideshow-actions.json`.
+
 ## Local slideshow
 
 From agent 0.3.0 the kiosk plays the slideshow from the agent on
@@ -388,7 +477,8 @@ the last display settings and dates.
   `{"on": false}`) and pauses while the screen is off. A playing video stops and a
   photo takes its place, so no sound plays in the dark or at once when the screen
   comes back on; the slideshow carries on from that photo. From agent 0.4.1; older
-  agents answer 404 and the page keeps going as before.
+  agents answer 404 and the page keeps going as before. From agent 0.5.0 the poll is a
+  POST that also carries the owner's pause and next and previous (see "Slideshow control").
 
 ## Settings on the frame
 

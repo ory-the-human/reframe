@@ -29,7 +29,7 @@ from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_te
 from markupsafe import Markup
 from PIL import Image, ImageOps
 
-from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, tokens, updates
+from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, tokens, updates, video
 from .frames import kiosk, profiles, registry
 from .frames import web as web_frame
 from .sources import local, share_link
@@ -723,6 +723,38 @@ def thumb(rel: str):
     return send_file(out, max_age=86400)
 
 
+SHOWING_PX = 1280
+
+
+def showing_image(cfg: config.Config, frame: registry.FrameConfig) -> Optional[Path]:
+    """A JPEG of what the frame shows, made from this server's copy (a still for a video); None if unknown."""
+    item = agent.slideshow(cfg, frame)["showing"]
+    media = registry.web_media_dir(cfg.data_dir, frame.id)
+    kinds = {m["name"]: m["type"] for m in web_frame.list_media(media)}
+    if not item or item["id"] not in kinds:
+        return None
+    src = media / item["id"]
+    out = cfg.data_dir / "thumbs" / f"showing-{hashlib.sha1(f'{frame.id}/{src.name}'.encode()).hexdigest()}.jpg"
+    if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
+        return out
+    out.parent.mkdir(exist_ok=True)
+    tmp = out.with_suffix(".tmp.jpg")
+    try:
+        if kinds[src.name] == "video":
+            video.still(src, tmp, SHOWING_PX)
+        else:
+            with Image.open(src) as img:
+                small = ImageOps.exif_transpose(img)
+                small.thumbnail((SHOWING_PX, SHOWING_PX))
+                small.convert("RGB").save(tmp, "JPEG", quality=85)
+    except (OSError, RuntimeError) as e:
+        app.logger.warning("showing image of %s: %s", src, e)
+        tmp.unlink(missing_ok=True)
+        return None
+    tmp.replace(out)
+    return out
+
+
 def _views(cfg: config.Config) -> dict[str, Any]:
     """Every frame and album as the pages and the sidebar show them, built once per request."""
     if "views" not in g:
@@ -781,6 +813,7 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "check": _frame_checks.get(frame.id),
         "health": health,
         "screen": agent.screen(cfg, frame, health),
+        "slideshow": agent.slideshow(cfg, frame),
     }
 
 
@@ -1041,6 +1074,29 @@ def frame_screen(frame_id: str):
     return redirect(url_for("frame_edit", frame_id=frame_id))
 
 
+@app.post("/frames/<frame_id>/slideshow")
+def frame_slideshow(frame_id: str):
+    """Pause, play, next or previous on a kiosk's slideshow."""
+    cfg = config.load()
+    frame = _find_frame(cfg, frame_id)
+    try:
+        agent.slideshow_action(cfg, frame, request.form.get("action", ""))
+    except ValueError:
+        abort(400)
+    except frames.FrameError as e:
+        flash(str(e), "error")
+    return redirect(url_for("frame_edit", frame_id=frame_id))
+
+
+@app.get("/frames/<frame_id>/showing.jpg")
+def frame_showing_jpg(frame_id: str):
+    cfg = config.load()
+    path = showing_image(cfg, _find_frame(cfg, frame_id))
+    if not path:
+        abort(404)
+    return send_file(path, mimetype="image/jpeg", max_age=0)
+
+
 @app.get("/frames/<frame_id>/screenshot.png")
 def frame_screenshot_png(frame_id: str):
     path = agent.screenshot_file(config.load(), frame_id)
@@ -1233,6 +1289,9 @@ def agent_report():
     for what in ("screenshot", "reboot"):
         if agent.wanted(cfg, frame, what):
             reply[what] = True
+    actions = agent.take_actions(cfg, frame)
+    if actions:
+        reply["slideshow_actions"] = actions
     return reply
 
 
