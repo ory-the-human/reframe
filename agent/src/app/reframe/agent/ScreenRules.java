@@ -93,6 +93,40 @@ final class ScreenRules {
         brightnessSeq = seq;
     }
 
+    long appliedSeq() {
+        return brightnessSeq;
+    }
+
+    /** The brightness last applied (0 for automatic), or -1 before the first. */
+    int appliedBrightness() {
+        return brightness;
+    }
+
+    static final long OUTSIDE_STEADY_MS = 2000;  // a slider being dragged settles first
+    static final long OWN_BRIGHTNESS_MS = 5000;  // the agent's own change may show up late
+    private int outside = -1;
+    private long outsideSince;
+
+    /**
+     * A brightness someone set with Android's own controls, to adopt (0 for automatic, 1-100 %),
+     * or -1. `current` is the frame's now (-1 unknown), `expected` what the agent set (-1 nothing
+     * yet). It must differ for OUTSIDE_STEADY_MS, and not just after the agent's own change.
+     */
+    int outsideBrightness(int current, int expected, long now, long ownChangeAt) {
+        if (current < 0 || expected < 0 || current == expected || now - ownChangeAt < OWN_BRIGHTNESS_MS) {
+            outside = -1;
+            return -1;
+        }
+        if (current != outside) {
+            outside = current;
+            outsideSince = now;
+            return -1;
+        }
+        if (now - outsideSince < OUTSIDE_STEADY_MS) return -1;
+        outside = -1;
+        return current;
+    }
+
     /**
      * The root command that applies a brightness: 1-100 %, or 0 for automatic. Automatic goes
      * off first for a fixed one, or it changes the value again.

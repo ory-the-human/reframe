@@ -247,6 +247,12 @@ public class AgentService extends Service {
             long now = SystemClock.elapsedRealtime();
             try {
                 screen.tick(config == null ? null : config.optJSONObject("screen"), now);
+                int outside = screen.outsideBrightness(now);
+                if (outside >= 0) {
+                    // Set with Android's own controls: it becomes the frame's setting on the server.
+                    mirror.change(new JSONObject().put("brightness", outside == 0 ? JSONObject.NULL : (Object) outside));
+                    mirror.wake();
+                }
                 // The screen or the slideshow changed here (a touch, the dark, a hold ending, a new photo): tell the server now.
                 if (reported != null && !reported.equals(state())) checkInSoon(false);
                 if (now >= nextReport) {

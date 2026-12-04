@@ -32,6 +32,7 @@ final class Screen {
     private Integer panelBrightness;
     private long panelBrightnessUntil;
     ContentResolver resolver;
+    private long ownBrightnessAt;
     volatile String why = "on";
     /** For the report: the hold being applied, and the config's hold if it has ended, or null. */
     volatile String holdId, holdEnded;
@@ -119,9 +120,36 @@ final class Screen {
         percent = Math.max(0, Math.min(100, percent));
         if (Root.run(ScreenRules.brightnessCommand(percent)) == null) return false;
         Log.i(AgentService.TAG, "brightness set on the frame to " + (percent == 0 ? "automatic" : percent + "%"));
+        ownBrightnessAt = now;
+        adopt(percent, now);
+        return true;
+    }
+
+    private void adopt(int percent, long now) {
         panelBrightness = percent;
         panelBrightnessUntil = now + PANEL_BRIGHTNESS_MS;
-        return true;
+    }
+
+    /** The frame's brightness as the agent sets it: 0 for automatic, 1-100 %, -1 unknown. */
+    int currentBrightness() {
+        String mode = brightnessMode();
+        if ("auto".equals(mode)) return 0;
+        int value = brightnessValue();
+        return "fixed".equals(mode) && value >= 0 ? Math.max(1, Math.round(value * 100 / 255f)) : -1;
+    }
+
+    /**
+     * A change made with Android's own brightness controls, once it has settled: kept (the
+     * config's value isn't put back) and returned for the server (0 for automatic), or -1.
+     */
+    synchronized int outsideBrightness(long now) {
+        int expected = panelBrightness != null ? panelBrightness : rules.appliedBrightness();
+        int found = rules.outsideBrightness(currentBrightness(), expected, now, ownBrightnessAt);
+        if (found >= 0) {
+            Log.i(AgentService.TAG, "brightness changed on the frame to " + (found == 0 ? "automatic" : found + "%"));
+            adopt(found, now);
+        }
+        return found;
     }
 
     /** Sets the config's brightness (1-100 %, or automatic for none) at start and when it or its seq changes. */
@@ -130,8 +158,9 @@ final class Screen {
         if (screen == null || now < brightnessRetryAt) return;
         int percent = screen.isNull("brightness") ? 0 : Math.max(1, Math.min(100, screen.optInt("brightness")));
         long seq = screen.optLong("brightness_seq", 0);
-        if (panelBrightness != null && now < panelBrightnessUntil) {
-            // Until the server has the panel's value, don't put the old one back.
+        if (panelBrightness != null && now < panelBrightnessUntil && seq == rules.appliedSeq()) {
+            // Until the server has the frame's own value, don't put the old one back. A new seq
+            // is an explicit change from reframe or Home Assistant: that wins.
             if (percent != panelBrightness) return;
             rules.brightnessApplied(percent, seq);
             panelBrightness = null;
@@ -140,6 +169,7 @@ final class Screen {
         panelBrightness = null;
         if (!rules.brightnessDue(percent, seq)) return;
         if (Root.run(ScreenRules.brightnessCommand(percent)) != null) {
+            ownBrightnessAt = now;
             Log.i(AgentService.TAG, "brightness set to " + (percent == 0 ? "automatic" : percent + "%") + " (seq " + seq + ")");
             rules.brightnessApplied(percent, seq);
             brightnessRetryAt = 0;
