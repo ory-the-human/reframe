@@ -85,6 +85,11 @@ public class AgentService extends Service {
         }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         screen = new Screen(power, prefs());
+        screen.onHoldEnded = new Runnable() {
+            public void run() {
+                poke();
+            }
+        };
         // First: at boot the kiosk is already waiting for the slideshow.
         mirror = new Mirror(this);
         localServer = new LocalServer(mirror, new Wifi(this), screen);
@@ -306,7 +311,11 @@ public class AgentService extends Service {
             }
             if (reply.optBoolean("screenshot")) Screenshot.send(server, key);
             if (reply.optBoolean("reboot")) Root.run("reboot");
-            if (!reply.optString("config_version").equals(config.optString("version"))) fetchConfig(server, key);
+            if (!reply.optString("config_version").equals(config.optString("version"))) {
+                fetchConfig(server, key);
+                // This report had the old state: send the new one once it's applied, not a minute later.
+                poke();
+            }
             updater.check(config.optJSONObject("agent"), server, key);
         } catch (Exception e) {
             Log.w(TAG, "server unreachable: " + e);

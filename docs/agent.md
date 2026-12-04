@@ -234,6 +234,9 @@ reach the frame within a second or two, because the server pings it.
 - A poke means "check in now": the agent sends its report at once, and runs a copy
   round of the local slideshow. The report's reply brings a new `config_version`, a
   screenshot request or a reboot, as it does every minute.
+- The agent also checks in again, within the same rate limit, after any check-in that
+  brought a new config (that report still had the old state), and when a hold ends on
+  the frame. So the server sees the result of a change within a few seconds.
 - **Rate limit:** at most one check-in every 2 seconds. Pokes that arrive in that window
   lead to a single check-in when it ends.
 - **No authentication:** a forged poke can only cause a check-in with the server the
