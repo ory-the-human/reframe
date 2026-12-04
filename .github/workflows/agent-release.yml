@@ -8,6 +8,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ github.ref_name }}
@@ -43,3 +44,4 @@ jobs:
           git push origin "agent-pin-$V"
           gh pr create --base main --head "agent-pin-$V" --title "Pin agent release $V" \
             --body "Pins agent $V (release $VERSION) in kiosk.py. sha256: \`$SHA\`. Merging it makes the frames update."
+          gh workflow run tests.yml --ref "agent-pin-$V"
