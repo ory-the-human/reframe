@@ -391,7 +391,12 @@ def screen(cfg: Config, frame: registry.FrameConfig, health: Optional[dict[str, 
     elif why in WHY and state:
         reason = WHY[why]
     text = ": ".join(filter(None, (state or "Not reported yet", reason)))
-    return {"on": on, "why": why, "hold": current, "hand_control": hand_control(cfg, frame),
+    raw = reported.get("brightness")
+    # Agents set percent * 255 / 100, so this gives back the percent that was set.
+    brightness = round(raw * 100 / 255) if isinstance(raw, int) and not isinstance(raw, bool) and 0 <= raw <= 255 else None
+    lux = reported.get("lux") if isinstance(reported.get("lux"), (int, float)) and not isinstance(reported.get("lux"), bool) else None
+    return {"on": on, "why": why, "hold": current, "hold_pending": bool(current and reported.get("hold") != current["id"]),
+            "brightness": brightness, "lux": lux, "hand_control": hand_control(cfg, frame),
             "state": state, "reason": reason, "text": text}
 
 

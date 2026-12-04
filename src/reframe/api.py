@@ -182,7 +182,7 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
 
 def _screen_view(cfg: config.Config, frame: registry.FrameConfig, health: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     screen = agent.screen(cfg, frame, health)
-    return screen and {k: screen[k] for k in ("on", "why", "text", "hold", "hand_control")}
+    return screen and {k: screen[k] for k in ("on", "why", "text", "hold", "hold_pending", "brightness", "lux", "hand_control")}
 
 
 def _slideshow_view(cfg: config.Config, frame: registry.FrameConfig) -> dict[str, Any]:
@@ -351,6 +351,34 @@ def frame_albums(frame_id: str):
         web._set_albums(cfg, frame, album_id, on)
     except frames.FrameError as e:
         raise ApiError(409, str(e)) from None
+    return _one_frame(cfg, frame.id)
+
+
+@bp.put("/frames/<frame_id>/albums")
+def frame_albums_set(frame_id: str):
+    """The frame's whole album list in one change: {"albums": [id, …]} or {"every": true}."""
+    cfg = config.load()
+    frame = _find(cfg, frame_id)
+    body = _body("albums", "every")
+    if body.get("every") is True and "albums" not in body:
+        frame.albums = []
+        web._schedule(None)
+    else:
+        ids = body.get("albums")
+        if "every" in body or not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+            raise ApiError(400, "Give {\"albums\": [album id, …]} with at least one album, or {\"every\": true}")
+        offered, error = web._album_choices(cfg, frame)
+        choices = {a["id"]: a for a in offered}
+        unknown = [i for i in ids if i not in choices]
+        if unknown and error:
+            raise ApiError(409, f"Couldn't load albums from the source: {error}")
+        if unknown:
+            raise ApiError(404, f"no album {unknown[0]!r}")
+        added = [i for i in dict.fromkeys(ids) if i not in frame.album_ids]
+        frame.albums = [choices[i] for i in dict.fromkeys(ids)]
+        for album_id in added:
+            web._schedule(album_id)
+    registry.update(cfg, frame)
     return _one_frame(cfg, frame.id)
 
 
