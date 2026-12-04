@@ -4,11 +4,27 @@ The server's status and actions as JSON, under `/api/v1`, beside the web UI. It'
 meant for scripts and for a Home Assistant integration. Each route calls the same
 code as the matching web page, so it checks input the same way.
 
+## Authentication
+
+When the server has a password (`WEB_PASSWORD`), every API request needs one of these:
+
+- **An API token** (best for Home Assistant and scripts). Send it as
+  `Authorization: Bearer rf_…`. Make one in Settings → API tokens, or with
+  `reframe token create "Home Assistant"`. The token is shown once; the server keeps
+  only its hash. A token opens the API and nothing else: not the web UI, not the
+  slideshow or agent routes. Settings and `reframe token list` show when each token
+  was last used (updated at most once a minute). Revoke a token there, or with
+  `reframe token revoke <name>`.
+- **The password**, with HTTP basic auth. Any username works.
+- **A browser session.** A browser that's signed in to the web UI can use its session
+  cookie.
+
+A wrong or revoked token gets a 401 `unauthorized`. Without `WEB_PASSWORD` the API is
+open, like the web UI, and needs no token. A token that is sent is still checked, so
+a client can tell a revoked token from a good one.
+
 ## Basics
 
-- **Password.** The API needs the web UI's password (`WEB_PASSWORD`) when one is set.
-  Send it with HTTP basic auth; any username works. A browser that's signed in to
-  the web UI can use its session cookie instead.
 - **POST bodies are JSON.** Every POST must send `Content-Type: application/json`,
   even with no body (send `{}`), or it gets a 415. This stops other websites from
   sending requests through a signed-in browser: a form can't send that content type,
@@ -31,6 +47,20 @@ code as the matching web page, so it checks input the same way.
   nothing has changed. Kiosk frames report once a minute, and each report changes
   the state, so with kiosk frames about half of 30-second polls still get a full reply.
 
+## Discovery
+
+The server announces itself on the local network over mDNS (zeroconf), so Home
+Assistant can offer to add it:
+
+- Service type `_reframe._tcp.local.`, on the web UI's port.
+- Instance name `reframe on <host name>`.
+- TXT records: `id` (the same as `id` in `GET /api/v1/server`), `version` (the
+  server's version) and `api` (`/api/v1`).
+
+It's on by default; `DISCOVERY=0` turns it off. mDNS needs the machine's own network:
+in Docker, run the container with host networking (`network_mode: host`). If the
+announcement fails, the server logs one warning and runs without it.
+
 ## Frame ids
 
 A frame's `id` (`f-` and 6 hex digits, like `f-3a9c01`) is set when the frame is
@@ -50,6 +80,7 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
 
 ```json
 {
+  "id": "s-5d0e7a12c4b9",
   "version": "0.1.8",
   "agent_version": "0.4.5",
   "agent_local": false,
@@ -69,6 +100,10 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
 }
 ```
 
+- `id`: this server's id, `s-` and 12 hex digits. It's made once and kept in the
+  data folder, so it stays the same across restarts and updates. It's the `id` the
+  server announces on the network (see Discovery). Use it as the unique id of the
+  server's Home Assistant config entry.
 - `agent_version`: the agent release kiosk frames are told to run. `agent_local` is
   true when the server serves a local build (`AGENT_APK`) instead.
 - `updates.server` and `updates.agent` are null unless a newer release is out. An

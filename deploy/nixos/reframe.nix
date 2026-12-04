@@ -17,7 +17,9 @@ in
 {
   virtualisation.oci-containers.containers.reframe = {
     image = "ghcr.io/ory-the-human/reframe:${version}";
-    ports = [ "1992:1992" ];
+    # The host's network, so reframe can announce itself over mDNS (Home Assistant
+    # discovery). The web UI is on port 1992. DISCOVERY=0 in reframe.env turns it off.
+    extraOptions = [ "--network=host" ];
     volumes = [ "/var/lib/reframe:/data" ];
     environmentFiles = [ "/var/lib/reframe/reframe.env" ];
   };
@@ -31,4 +33,5 @@ in
 
   systemd.tmpfiles.rules = [ "d /var/lib/reframe 0700 root root -" ];
   networking.firewall.allowedTCPPorts = [ 1992 ];
+  networking.firewall.allowedUDPPorts = [ 5353 ];  # mDNS
 }

@@ -32,7 +32,9 @@ DATA_DIR=./data WEB_PASSWORD=dev .venv/bin/reframe web --port 1992
 ```
 
 A server started on a copy of real data syncs to the real frames 30 seconds
-after it starts. Set `SYNC_MINUTES=0` to prevent that.
+after it starts. Set `SYNC_MINUTES=0` to prevent that. It also announces itself on
+the network with the same server id as the real one, so Home Assistant may take it
+for the real server. Set `DISCOVERY=0` to prevent that.
 
 ## Tests
 

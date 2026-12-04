@@ -2,8 +2,8 @@
 
 Single-user and meant for the LAN. Set WEB_PASSWORD to require a password, asked
 on a login page and remembered for 30 days in a session cookie. Scripts can send it
-with HTTP basic auth instead (any username). This UI can read the photos the source
-is authorized for.
+with HTTP basic auth instead (any username), and the JSON API also takes API tokens
+(tokens.py). This UI can read the photos the source is authorized for.
 """
 
 import collections
@@ -12,6 +12,8 @@ import zlib
 import hmac
 import os
 import secrets
+import signal
+import sys
 import threading
 import time
 from datetime import timedelta
@@ -27,7 +29,7 @@ from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_te
 from markupsafe import Markup
 from PIL import Image, ImageOps
 
-from . import agent, backups, config, frames, sealed, snapshots, sources, sync, updates
+from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, tokens, updates
 from .frames import kiosk, profiles, registry
 from .frames import web as web_frame
 from .sources import local, share_link
@@ -77,7 +79,12 @@ def _protect() -> Optional[Response]:
         return None
     password = os.environ.get("WEB_PASSWORD")
     json_api = request.path.startswith("/api/")
-    if password and request.endpoint not in ("login", "static") and not _authorized(password):
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and request.path.startswith("/api/v1/"):
+        # A token grants the API only; one that's sent is checked even without a password.
+        if not tokens.check(config.load(), token.strip()):
+            return api_error(401, "unauthorized", "Unknown or revoked API token")
+    elif password and request.endpoint not in ("login", "static") and not _authorized(password):
         if json_api:
             return api_error(401, "unauthorized", "Authentication required")
         if "text/html" in request.headers.get("Accept", ""):
@@ -234,8 +241,40 @@ def settings():
     if _backup_job.get("done") and not _backup_job.get("shown"):
         _backup_job["shown"] = True
         flash(_backup_job.get("error") or _backup_job.get("result", ""), "error" if _backup_job.get("error") else "ok")
+    return _settings_page(cfg)
+
+
+@app.post("/settings/tokens")
+def token_create():
+    cfg = config.load()
+    try:
+        token = tokens.create(cfg, request.form.get("name", ""))
+    except tokens.TokenError as e:
+        flash(str(e), "error")
+        return redirect(url_for("settings", _anchor="api-tokens"))
+    # Shown in this reply only: not in a redirect's flash, which is kept in the cookie.
+    page = _settings_page(cfg, new_token={"name": " ".join(request.form["name"].split()), "token": token})
+    return page, {"Cache-Control": "no-store"}
+
+
+@app.get("/settings/tokens")
+def token_page():
+    return redirect(url_for("settings", _anchor="api-tokens"))
+
+
+@app.post("/settings/tokens/revoke")
+def token_revoke():
+    name = request.form.get("name", "")
+    if tokens.revoke(config.load(), name):
+        flash(f"Revoked the token {name}.")
+    return redirect(url_for("settings", _anchor="api-tokens"))
+
+
+def _settings_page(cfg: config.Config, new_token: Optional[dict[str, str]] = None) -> str:
     return render_template(
         "settings.html",
+        api_tokens=tokens.list_tokens(cfg),
+        new_token=new_token,
         cfg=cfg,
         source_kinds=sources.KINDS,
         settings=config.FRAME_SETTINGS,
@@ -1234,11 +1273,21 @@ def serve(host: str, port: int) -> None:
     from waitress import serve as waitress_serve
 
     app.secret_key = _secret_key()
-    backups.recover(config.load())
+    cfg = config.load()
+    backups.recover(cfg)
     threading.Thread(target=_sync_loop, daemon=True).start()
+    announcing = discovery.start(cfg, host, port, updates.server_version())
+    if threading.current_thread() is threading.main_thread():
+        # Docker stops containers with SIGTERM: exit through `finally` to say goodbye on the network.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"reframe web UI on http://{host}:{port}")
-    # Waitress caps request bodies at 1 GiB; a few phone videos in one upload can be more.
-    waitress_serve(app, host=host, port=port, threads=4, max_request_body_size=10 << 30)
+    try:
+        # Waitress caps request bodies at 1 GiB; a few phone videos in one upload can be more.
+        waitress_serve(app, host=host, port=port, threads=4, max_request_body_size=10 << 30)
+    finally:
+        if announcing:
+            announcing.join(timeout=5)
+        discovery.stop()
 
 
 from . import api  # noqa: E402,F401  registers /api/v1 on app

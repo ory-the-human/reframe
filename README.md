@@ -35,6 +35,9 @@ services:
       WEB_PASSWORD: choose-a-password
     ports:
       - "1992:1992"
+    # So Home Assistant finds reframe by itself, use the host's network
+    # instead of `ports:` (see "Home Assistant and scripts" below):
+    # network_mode: host
     volumes:
       - ./data:/data
       # For a folder frame, mount the folder the display reads from:
@@ -65,7 +68,8 @@ docker compose up -d
    sudo chmod 600 /var/lib/reframe/reframe.env
    ```
 
-3. Run `sudo nixos-rebuild switch`. The module also opens port 1992 in the firewall.
+3. Run `sudo nixos-rebuild switch`. The container uses the host's network, and the
+   module opens port 1992 (TCP) and 5353 (UDP, for discovery) in the firewall.
 
 ## Log in
 
@@ -281,8 +285,31 @@ reframe sync --dry-run                  # what a sync would change
 reframe health                          # what kiosk frames report
 reframe backup create                   # back up now
 reframe backup restore /data/reframe-backup-….tar --key …
+reframe token create "Home Assistant"   # an API token
 reframe --help                          # all commands
 ```
+
+### Home Assistant and scripts
+
+reframe has a JSON API at `/api/v1` for Home Assistant and your own scripts
+([docs/api.md](docs/api.md)).
+
+**API tokens.** Give Home Assistant or a script an API token instead of your
+password. In **Settings → API tokens**, choose **New token…** and give it a name,
+such as "Home Assistant". reframe shows the token once: copy it then. The list
+shows when each token was made and last used. **Revoke…** stops a token from
+working. A token only opens the API, not the web UI. From the command line:
+
+```sh
+reframe token create "Home Assistant"   # prints the token
+reframe token list
+reframe token revoke "Home Assistant"
+```
+
+**Discovery.** reframe announces itself on your network, so Home Assistant shows
+"reframe found" by itself. This needs the server's own network: on Docker, use
+`network_mode: host` instead of `ports:` in the compose file. The NixOS module does
+this for you. To turn it off, set `DISCOVERY=0`.
 
 ### Google Photos Ambient source
 

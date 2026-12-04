@@ -13,7 +13,7 @@ from typing import Any, Optional
 from flask import Blueprint, Response, request, send_file, url_for
 from werkzeug.exceptions import HTTPException
 
-from . import agent, config, frames, sync, updates, web
+from . import agent, config, discovery, frames, sync, updates, web
 from .frames import kiosk, registry
 from .sources import local
 
@@ -130,6 +130,7 @@ def _job(job: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
 def _server(cfg: config.Config, run: Optional[dict[str, Any]]) -> dict[str, Any]:
     status = updates.status(cfg)
     return {
+        "id": discovery.server_id(cfg),
         "version": status["running"],
         "agent_version": kiosk.agent_release(cfg)["version"],
         "agent_local": bool(os.environ.get("AGENT_APK")),

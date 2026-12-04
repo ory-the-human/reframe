@@ -12,7 +12,7 @@ from typing import Optional
 import qrcode
 import requests
 
-from . import agent, backups, config, frames, sealed, snapshots, sources, sync
+from . import agent, backups, config, frames, sealed, snapshots, sources, sync, tokens
 from .frames import kiosk, profiles, registry
 from .frames.cozyla_adb import NEEDS_KIOSK
 from .sources import get_source, local, share_link
@@ -501,6 +501,27 @@ def _backup(cfg: config.Config, args: argparse.Namespace) -> None:
         print(backups.key(cfg))
 
 
+def cmd_token(cfg: config.Config, args: argparse.Namespace) -> None:
+    action = args.action or "list"
+    if action == "create":
+        try:
+            print(tokens.create(cfg, args.name))
+        except tokens.TokenError as e:
+            sys.exit(f"error: {e}")
+        print("Keep it now: reframe can't show it again.", file=sys.stderr)
+    elif action == "revoke":
+        if not tokens.revoke(cfg, args.name):
+            sys.exit(f"error: no token named {args.name!r}")
+        print(f"Revoked {args.name}.")
+    else:
+        found = tokens.list_tokens(cfg)
+        for t in found:
+            used = backups.when(t["last_used"]) if t["last_used"] else "not used yet"
+            print(f"{t['name']:<30} created {backups.when(t['created']):<34} last used {used}")
+        if not found:
+            print("No API tokens yet; `reframe token create <name>` makes one.")
+
+
 def cmd_web(cfg: config.Config, args: argparse.Namespace) -> None:
     from .web import serve
 
@@ -624,6 +645,15 @@ def main() -> None:
     bp.add_argument("file", help="file or folder to save it to")
     bsub.add_parser("key", help="show the backup key")
     p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("token", help="API tokens for the JSON API (/api/v1): list, create or revoke")
+    tsub = p.add_subparsers(dest="action")
+    tsub.add_parser("list", help="list tokens (the default)")
+    tp = tsub.add_parser("create", help="make a token and print it; it's shown only once")
+    tp.add_argument("name", help="what uses it, e.g. \"Home Assistant\"")
+    tp = tsub.add_parser("revoke", help="revoke a token; anything that uses it stops working")
+    tp.add_argument("name")
+    p.set_defaults(func=cmd_token)
 
     p = sub.add_parser("frame-check", help="connect to frames and print their details")
     p.add_argument("frame", nargs="?", help="frame name or id; default all")
