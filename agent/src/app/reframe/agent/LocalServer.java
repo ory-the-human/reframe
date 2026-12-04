@@ -3,6 +3,7 @@ package app.reframe.agent;
 import android.os.SystemClock;
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -21,7 +22,8 @@ import java.util.regex.Pattern;
 /**
  * Serves the Mirror's copy of the slideshow on 127.0.0.1, with the server's URL
  * layout (/show/<key>, /playlist, /media/<name>), for the kiosk, plus the page's
- * settings panel (POST /settings, GET and POST /wifi) and whether the screen is on (GET /screen). The key isn't checked: only apps on the
+ * settings panel (POST /settings, GET and POST /wifi) and the page's poll (/screen: the screen, the owner's pause and
+ * nexts and previouses; a POST also says what the page shows). The key isn't checked: only apps on the
  * frame can connect, and they can all be root. Until the Mirror has a copy, the page is a "Starting…" page that reloads itself.
  */
 final class LocalServer extends Thread {
@@ -43,12 +45,14 @@ final class LocalServer extends Thread {
     private final Mirror mirror;
     private final Wifi wifi;
     private final Screen screen;
+    private final Slideshow slideshow;
 
-    LocalServer(Mirror mirror, Wifi wifi, Screen screen) {
+    LocalServer(Mirror mirror, Wifi wifi, Screen screen, Slideshow slideshow) {
         super(AgentService.TAG + "-http");
         this.mirror = mirror;
         this.wifi = wifi;
         this.screen = screen;
+        this.slideshow = slideshow;
     }
 
     public void run() {
@@ -114,7 +118,7 @@ final class LocalServer extends Thread {
             mirror.change(new JSONObject(body));
             send(out, "200 OK", "application/json", "{\"ok\": true}".getBytes("UTF-8"));
         } else if ("/screen".equals(m.group(1))) {
-            send(out, "200 OK", "application/json", ("{\"on\": " + screen.isOn() + "}").getBytes("UTF-8"));
+            send(out, "200 OK", "application/json", screen("POST".equals(request[0]) ? body : null).getBytes("UTF-8"));
         } else if ("/wifi".equals(m.group(1)) && "POST".equals(request[0])) {
             JSONObject j = new JSONObject(body);
             boolean ok = wifi.connect(j.getString("ssid"), j.optString("password"));
@@ -131,6 +135,19 @@ final class LocalServer extends Thread {
             else sendFile(out, f, range);
         }
         out.flush();
+    }
+
+    /** The page's poll: it says what it shows, and gets the screen's state, the owner's pause and any next or previous. */
+    private String screen(String body) throws Exception {
+        if (body != null && !body.isEmpty()) {
+            JSONObject j = new JSONObject(body);
+            JSONObject s = j.optJSONObject("showing");
+            slideshow.page(s == null ? null : s.optString("id", null), s == null ? null : s.optString("kind", null),
+                    s == null ? 0 : s.optLong("since"), j.optBoolean("paused"), System.currentTimeMillis());
+        }
+        JSONArray actions = new JSONArray();
+        for (String[] a : slideshow.take(SystemClock.elapsedRealtime())) actions.put(new JSONObject().put("id", a[0]).put("action", a[1]));
+        return new JSONObject().put("on", screen.isOn()).put("paused", slideshow.paused).put("actions", actions).toString();
     }
 
     private static void send(OutputStream out, String status, String type, byte[] body) throws Exception {

@@ -171,6 +171,7 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
                                  "albums": synced["albums"]},
         "agent": health and {k: v for k, v in health.items() if k not in ("age", "history")},
         "screen": _screen_view(cfg, frame, health),
+        "slideshow": _slideshow_view(cfg, frame),
         "screenshot": agent.screenshot(cfg, frame) if frame.agent_key else None,
         "reboot_requested": bool(frame.agent_key) and agent.requested(cfg, frame, "reboot"),
         "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow else None,
@@ -182,6 +183,13 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
 def _screen_view(cfg: config.Config, frame: registry.FrameConfig, health: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     screen = agent.screen(cfg, frame, health)
     return screen and {k: screen[k] for k in ("on", "why", "text", "hold", "hand_control")}
+
+
+def _slideshow_view(cfg: config.Config, frame: registry.FrameConfig) -> dict[str, Any]:
+    view = agent.slideshow(cfg, frame)
+    if view["showing"]:
+        view["showing"]["url"] = url_for("api.showing_jpg", frame_id=frame.id)
+    return view
 
 
 def _frames(cfg: config.Config, all_frames: list[registry.FrameConfig]) -> list[dict[str, Any]]:
@@ -271,6 +279,15 @@ def screenshot_png(frame_id: str):
     return send_file(path, mimetype="image/png", max_age=0)
 
 
+@bp.get("/frames/<frame_id>/showing")
+def showing_jpg(frame_id: str):
+    cfg = config.load()
+    path = web.showing_image(cfg, _find(cfg, frame_id))
+    if not path:
+        raise ApiError(404, "Nothing known on screen")
+    return send_file(path, mimetype="image/jpeg", max_age=0)
+
+
 @bp.get("/frames/<frame_id>/kiosk")
 def kiosk_status(frame_id: str):
     cfg = config.load()
@@ -348,6 +365,20 @@ def screenshot(frame_id: str):
 def reboot(frame_id: str):
     cfg = config.load()
     agent.request(cfg, _agent_frame(cfg, frame_id), "reboot")
+    return {"requested": True}, 202
+
+
+@bp.post("/frames/<frame_id>/slideshow")
+def slideshow(frame_id: str):
+    cfg = config.load()
+    frame = _find(cfg, frame_id)
+    action = _body("action").get("action")
+    if action not in agent.SLIDESHOW_ACTIONS:
+        raise ApiError(400, f"action: choose one of {', '.join(agent.SLIDESHOW_ACTIONS)}")
+    try:
+        agent.slideshow_action(cfg, frame, action)
+    except frames.FrameError as e:
+        raise ApiError(409, str(e), "no_control") from None
     return {"requested": True}, 202
 
 

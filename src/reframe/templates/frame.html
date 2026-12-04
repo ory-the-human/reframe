@@ -101,6 +101,22 @@
 {% endif %}
 {% endif %}
 
+{% set ss = view.slideshow %}
+{% if ss.control %}
+{% set slideshow_action = url_for('frame_slideshow', frame_id=f.id) %}
+{% set on_screen = ss.showing and url_for('frame_showing_jpg', frame_id=f.id, t=ss.showing.since) %}
+{% call group("Slideshow") %}
+  {% call row("Paused" if ss.paused else "Playing",
+              (("A video" if ss.showing.kind == "video" else "A photo") ~ (", since " ~ clock(ss.showing.since) if ss.showing.since else "")) if ss.showing else "Waiting for the frame to say what it shows",
+              thumb=thumb("frame", f.id, on_screen, "m")) %}
+    {{ button("Previous", action=slideshow_action, fields={"action": "previous"}) }}
+    {%- if ss.paused %}{{ button("Play", action=slideshow_action, fields={"action": "play"}) }}
+    {%- else %}{{ button("Pause", action=slideshow_action, fields={"action": "pause"}) }}{% endif -%}
+    {{ button("Next", action=slideshow_action, fields={"action": "next"}) }}
+  {% endcall %}
+{% endcall %}
+{% endif %}
+
 {% if f.is_kiosk %}
 {% call group("Health") %}
   {{ health_rows(h, view.screen, url_for('frame_screen', frame_id=f.id)) }}

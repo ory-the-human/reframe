@@ -67,8 +67,9 @@ public class AgentService extends Service {
     private LocalServer localServer;
     private EventServer events;
     private long lastCheckIn = -CHECK_IN_GAP_MS;  // elapsedRealtime
-    private boolean checkInPending;
-    private String reportedScreen;  // the screen's state in the last report sent
+    private boolean checkInPending, copyPending;
+    private String reported;  // the screen's and the slideshow's state in the last report sent
+    private final Slideshow slideshow = new Slideshow();
 
     @Override
     public void onCreate() {
@@ -88,13 +89,14 @@ public class AgentService extends Service {
         screen = new Screen(power, prefs());
         // First: at boot the kiosk is already waiting for the slideshow.
         mirror = new Mirror(this);
-        localServer = new LocalServer(mirror, new Wifi(this), screen);
+        localServer = new LocalServer(mirror, new Wifi(this), screen, slideshow);
         localServer.start();
         // The frame is always plugged in; staying awake keeps the light sensor and
         // the schedule running while the screen is off.
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
         wakeLock.acquire();
         config = loadConfig();
+        applySlideshow(config);
         loadPendingFixes();
         updater = new Updater(this, prefs());
 
@@ -244,8 +246,8 @@ public class AgentService extends Service {
             long now = SystemClock.elapsedRealtime();
             try {
                 screen.tick(config == null ? null : config.optJSONObject("screen"), now);
-                // The screen changed here (a touch, the dark, a hold ending): tell the server now.
-                if (reportedScreen != null && !reportedScreen.equals(screenState())) poke();
+                // The screen or the slideshow changed here (a touch, the dark, a hold ending, a new photo): tell the server now.
+                if (reported != null && !reported.equals(state())) checkInSoon(false);
                 if (now >= nextReport) {
                     nextReport = now + 1000L * (config == null ? 60 : config.optInt("report_seconds", 60));
                     talkToServer();
@@ -259,8 +261,14 @@ public class AgentService extends Service {
 
     /** The server pinged: check in now, or when 2 s have passed since the last check-in. Pings meanwhile add nothing. */
     private void poke() {
+        checkInSoon(true);
+    }
+
+    /** Checks in within the rate limit; `copy` also runs a copy round of the slideshow. */
+    private void checkInSoon(final boolean copy) {
         handler.post(new Runnable() {
             public void run() {
+                if (copy) copyPending = true;
                 if (checkInPending) return;
                 checkInPending = true;
                 handler.postDelayed(checkIn, Math.max(0, lastCheckIn + CHECK_IN_GAP_MS - SystemClock.elapsedRealtime()));
@@ -273,7 +281,8 @@ public class AgentService extends Service {
             checkInPending = false;
             long now = SystemClock.elapsedRealtime();
             nextReport = now + 1000L * (config == null ? 60 : config.optInt("report_seconds", 60));
-            mirror.wake();
+            if (copyPending) mirror.wake();
+            copyPending = false;
             try {
                 talkToServer();
                 // A new hold or brightness applies now rather than at the next tick.
@@ -309,6 +318,11 @@ public class AgentService extends Service {
             }
             if (reply.optBoolean("screenshot")) Screenshot.send(server, key);
             if (reply.optBoolean("reboot")) Root.run("reboot");
+            JSONArray actions = reply.optJSONArray("slideshow_actions");
+            for (int i = 0; actions != null && i < actions.length(); i++) {
+                JSONObject a = actions.optJSONObject(i);
+                if (a != null) slideshow.add(a.optString("id", null), a.optString("action", null), SystemClock.elapsedRealtime());
+            }
             if (!reply.optString("config_version").equals(config.optString("version"))) {
                 fetchConfig(server, key);
                 // This report had the old state: send the new one once it's applied, not a minute later.
@@ -324,18 +338,25 @@ public class AgentService extends Service {
         refetch = true;
         JSONObject fresh = new JSONObject(call(server + "/agent/v1/config", key, null));
         config = fresh;
+        applySlideshow(fresh);
         saveConfig(fresh);
         refetch = false;
         Log.i(TAG, "config " + fresh.optString("version"));
+    }
+
+    private void applySlideshow(JSONObject c) {
+        JSONObject s = c == null ? null : c.optJSONObject("slideshow");
+        slideshow.paused = s != null && s.optBoolean("paused");
     }
 
     private int brightness() {
         return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1);
     }
 
-    /** What the report says about the screen, apart from the light, as one string to compare. */
-    private String screenState() {
-        return screen.isOn() + " " + screen.why + " " + screen.holdId + " " + screen.holdEnded + " " + brightness();
+    /** What the report says about the screen (apart from the light) and the slideshow, as one string to compare. */
+    private String state() {
+        return screen.isOn() + " " + screen.why + " " + screen.holdId + " " + screen.holdEnded + " " + brightness()
+                + " " + slideshow.state();
     }
 
     private JSONObject report(JSONArray sending) throws Exception {
@@ -346,7 +367,7 @@ public class AgentService extends Service {
         r.put("time", iso.format(new Date()));
         r.put("timezone", TimeZone.getDefault().getID());
         Stats.fill(r, ambient);
-        reportedScreen = screenState();
+        reported = state();
         JSONObject s = new JSONObject();
         s.put("on", screen.isOn());
         s.put("why", screen.why);
@@ -364,6 +385,7 @@ public class AgentService extends Service {
         s.put("width", size.widthPixels);
         s.put("height", size.heightPixels);
         r.put("screen", s);
+        r.put("slideshow", slideshowReport());
         r.put("foreground", Stats.foreground());
         r.put("adb", watchdog.adbState);
         r.put("fixes", sending);
@@ -372,6 +394,16 @@ public class AgentService extends Service {
         if (events.listening) r.put("events_port", EventServer.PORT);
         int ip = ((WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE)).getConnectionInfo().getIpAddress();
         if (ip != 0) r.put("ip", Formatter.formatIpAddress(ip));
+        return r;
+    }
+
+    private JSONObject slideshowReport() throws Exception {
+        JSONObject r = new JSONObject();
+        String id = slideshow.showingId();
+        r.put("showing", id == null ? JSONObject.NULL
+                : new JSONObject().put("id", id).put("kind", slideshow.kind()).put("since", slideshow.since()));
+        Boolean paused = slideshow.pagePaused();
+        r.put("paused", paused == null ? JSONObject.NULL : paused);
         return r;
     }
 

@@ -46,6 +46,10 @@ HAND_CONTROL = (0, 5, 0)  # the first agent that applies holds and brightness
 POKE_PATH = "/v1/poke"
 POKE_MERGE = 0.3  # seconds: pokes to one frame within this go as one
 POKE_TIMEOUT = 2
+SAMPLE_SECONDS = 50  # at most one history sample this often; reports come more often when things change
+SLIDESHOW_ACTIONS = ("pause", "play", "next", "previous")
+ACTION_SECONDS = 60  # a next or previous the frame hasn't fetched by then is dropped
+MAX_ACTIONS = 10
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +81,7 @@ def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
         "api": API_VERSION,
         "frame": {"id": frame.id, "name": frame.name},
         "screen": {**registry.screen_for(cfg, frame), "hold": hold(cfg, frame)},
+        "slideshow": {"paused": frame.paused},
         "report_seconds": REPORT_SECONDS,
         "kiosk": None,
         "keep_disabled": [],
@@ -229,13 +234,16 @@ def save_report(cfg: Config, frame: registry.FrameConfig, report: dict[str, Any]
             if isinstance(fix.get("detail"), str) and fix["detail"]:
                 entry["detail"] = fix["detail"][:FIX_DETAIL]
             fixes.append(entry)
+    history = state.get("history", [])
+    if not history or now - history[-1]["t"] >= SAMPLE_SECONDS:
+        history = (history + [_sample(report, now)])[-HISTORY:]
     _file(cfg, frame.id).parent.mkdir(parents=True, exist_ok=True)
     write_json(
         _file(cfg, frame.id),
         {
             "received_at": int(now),
             "latest": report,
-            "history": (state.get("history", []) + [_sample(report, now)])[-HISTORY:],
+            "history": history,
             "fixes": fixes[-FIXES:],
         },
     )
@@ -287,6 +295,75 @@ def clear_hold(cfg: Config, frame: registry.FrameConfig) -> None:
     """Back to the schedule."""
     if frame.hold:
         registry.set_hold(cfg, frame, None)
+
+
+def slideshow_control(cfg: Config, frame: registry.FrameConfig) -> bool:
+    """Whether the slideshow can be paused and moved from here: agents from 0.5.0, like hand control."""
+    return hand_control(cfg, frame)
+
+
+def no_control(frame: registry.FrameConfig) -> str:
+    if not frame.agent_key:
+        return f"{frame.name} isn't a kiosk frame: only a kiosk's slideshow can be paused or moved"
+    return (f"{frame.name}'s agent can't pause or move the slideshow: "
+            f"that needs agent {'.'.join(map(str, HAND_CONTROL))} or later")
+
+
+def _actions_file(cfg: Config, frame_id: str) -> Path:
+    return _file(cfg, frame_id).with_name(f"{frame_id}-slideshow-actions.json")
+
+
+_actions_lock = threading.Lock()
+
+
+def slideshow_action(cfg: Config, frame: registry.FrameConfig, action: str) -> None:
+    """Pause or play (kept, in the config), or a one-off next or previous (in the next report's reply).
+    Raises ValueError for an unknown action, FrameError if the frame can't."""
+    if action not in SLIDESHOW_ACTIONS:
+        raise ValueError(f"action: choose one of {', '.join(SLIDESHOW_ACTIONS)}")
+    if not slideshow_control(cfg, frame):
+        raise FrameError(no_control(frame))
+    if action in ("pause", "play"):
+        # A new config version pokes the frame by itself (the web hooks, poking_changes).
+        if frame.paused != (action == "pause"):
+            registry.set_paused(cfg, frame, action == "pause")
+        return
+    path = _actions_file(cfg, frame.id)
+    with _actions_lock:
+        now = time.time()
+        actions = [a for a in read_json(path) or [] if a["at"] > now - ACTION_SECONDS]
+        actions.append({"id": "a-" + secrets.token_hex(3), "action": action, "at": int(now)})
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json(path, actions[-MAX_ACTIONS:])
+    poke(cfg, frame)
+
+
+def take_actions(cfg: Config, frame: registry.FrameConfig) -> list[dict[str, str]]:
+    """The nexts and previouses asked for since the last report, oldest first; each is given out once."""
+    path = _actions_file(cfg, frame.id)
+    with _actions_lock:
+        actions = read_json(path) or []
+        path.unlink(missing_ok=True)
+    now = time.time()
+    return [{"id": a["id"], "action": a["action"]} for a in actions if a["at"] > now - ACTION_SECONDS]
+
+
+def showing(cfg: Config, frame: registry.FrameConfig) -> Optional[dict[str, Any]]:
+    """What the frame last reported on screen: {"id", "kind", "since"}, or None."""
+    reported = ((load(cfg, frame.id) or {}).get("latest") or {}).get("slideshow")
+    item = reported.get("showing") if isinstance(reported, dict) else None
+    if not isinstance(item, dict):
+        return None
+    name, kind, since = item.get("id"), item.get("kind"), _num(item.get("since"))
+    if not isinstance(name, str) or not name or "/" in name or kind not in ("photo", "video"):
+        return None
+    return {"id": name, "kind": kind, "since": int(since) if since else None}
+
+
+def slideshow(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
+    """The slideshow's state for the pages and the API; only kiosks whose agent takes control have one."""
+    control = slideshow_control(cfg, frame)
+    return {"control": control, "paused": control and frame.paused, "showing": showing(cfg, frame) if control else None}
 
 
 WHY = {"schedule": "schedule", "dark": "the room is dark", "touch": "woken by a touch"}

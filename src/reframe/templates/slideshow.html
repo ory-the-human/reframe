@@ -97,6 +97,9 @@
   var seq = 0;          // bumped per slide change, so a slow load can't override a newer one
   var agentHere = false; // served by the frame's agent, which offers the settings panel
   var asleep = false;    // the frame's screen is off: no timer, and no video
+  var paused = false;    // the owner paused the slideshow (from the agent): no timer, a video stands still
+  var showing = null;    // {id, kind, since} of the slide on screen, for the agent
+  var doneActions = [];  // ids of the agent's nexts and previouses already done
   var updateAt = null;   // the server's address, when the owner has an update to do there
 
   // Each screen can override the shared settings: ?interval=10&layout=pair&orientation=portrait&shuffle=no&fill=black&date=no
@@ -168,6 +171,7 @@
     return new Promise(function (resolve) {
       var img = new Image();
       img.taken = item.taken;
+      img.itemName = item.name;
       img.onload = function () { resolve(img); };
       img.onerror = function () { resolve(null); };
       img.src = mediaUrl(item);
@@ -204,6 +208,9 @@
   }
 
   function show(elements, stacked) {
+    var first = elements[0];
+    showing = { id: first.itemName, kind: first.tagName === "VIDEO" ? "video" : "photo", since: Math.floor(Date.now() / 1000) };
+    checkScreen();
     var slide = document.createElement("div");
     slide.className = "slide" + (stacked ? " column" : "") + (elements.length > 1 ? " pair" : "");
     elements.forEach(function (el) { slide.appendChild(cell(el, elements.length === 1)); });
@@ -219,7 +226,7 @@
 
   function schedule(ms) {
     clearTimeout(timer);
-    if (!asleep) timer = setTimeout(advance, ms);
+    if (!asleep && !paused) timer = setTimeout(advance, ms);
   }
 
   // Android's WebView draws a grey play button on a video without a poster.
@@ -231,7 +238,8 @@
     video.poster = NO_POSTER;
     video.preload = "auto";
     video.muted = !(agentHere && display.sound);
-    video.autoplay = true;
+    video.autoplay = !paused;
+    video.itemName = item.name;
     video.playsInline = true;
     video.taken = item.taken;
     video.onended = function () { schedule(0); };
@@ -243,7 +251,7 @@
       shown = true;
       if (my !== seq || asleep) { video.removeAttribute("src"); video.load(); return; }
       show([video], false);
-      video.play().catch(function () {});
+      if (paused) video.pause(); else video.play().catch(function () {});
     }
     video.addEventListener("loadeddata", reveal);
     setTimeout(reveal, 3000);
@@ -354,17 +362,43 @@
       });
   }
 
-  // The agent says when the frame's screen is off: the slideshow pauses until it's back on.
+  // The agent says when the frame's screen is off (the slideshow pauses until it's back on), whether
+  // the owner paused it, and any next or previous asked for. The page tells it what's on screen.
   function checkScreen() {
     if (!agentHere) return;
-    fetch(base + "/screen", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
-      if (s.on === !asleep) return;
-      asleep = !s.on;
-      var video = current && current.querySelector("video");
-      if (asleep && video) { video.pause(); pos = history.length - 1; advance(); }
-      else if (asleep) clearTimeout(timer);
-      else schedule(display.interval * 1000);
-    }).catch(function () {});
+    fetch(base + "/screen", { method: "POST", cache: "no-store", body: JSON.stringify({ showing: showing, paused: paused }) })
+      .then(function (r) { return r.json(); }).then(function (s) {
+        if (typeof s.paused === "boolean" && s.paused !== paused) setPaused(s.paused);
+        (s.actions || []).forEach(function (a) {
+          if (doneActions.indexOf(a.id) >= 0) return;
+          doneActions.push(a.id);
+          if (doneActions.length > 50) doneActions.shift();
+          if (a.action === "next") advance();
+          if (a.action === "previous") back();
+        });
+        if (s.on === !asleep) return;
+        asleep = !s.on;
+        var video = current && current.querySelector("video");
+        if (asleep && video) { video.pause(); pos = history.length - 1; advance(); }
+        else if (asleep) clearTimeout(timer);
+        else schedule(display.interval * 1000);
+      }).catch(function () {});
+  }
+
+  // The owner's pause, apart from the screen's: a video stands still on screen instead of moving on.
+  function setPaused(on) {
+    paused = on;
+    var video = current && current.querySelector("video");
+    if (paused) {
+      clearTimeout(timer);
+      if (video) video.pause();
+    } else if (video) {
+      if (!asleep) video.play().catch(function () {});
+      schedule(MAX_VIDEO_MS);
+    } else {
+      schedule(display.interval * 1000);
+    }
+    checkScreen();
   }
   setInterval(checkScreen, 2000);
 
