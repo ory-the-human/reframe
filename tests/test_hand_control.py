@@ -78,6 +78,18 @@ class HandControlTest(unittest.TestCase):
 
     # Brightness
 
+    def test_brightness_set_on_the_frames_panel_is_saved_without_applying_it_again(self):
+        seq = self.fresh().brightness_seq
+        post = lambda changes: self.client.post("/agent/v1/display", json=changes, headers={"Authorization": "Bearer " + self.frame.agent_key})
+        post({"brightness": 40})
+        self.assertEqual((self.fresh().display["screen_brightness"], self.config()["screen"]["brightness"]), ("40", 40))
+        post({"brightness": None})
+        self.assertNotIn("screen_brightness", self.fresh().display)
+        self.assertIsNone(self.config()["screen"]["brightness"])
+        post({"brightness": True})  # not a percent: ignored
+        self.assertNotIn("screen_brightness", self.fresh().display)
+        self.assertEqual(self.fresh().brightness_seq, seq)
+
     def test_the_view_has_the_reported_brightness_as_a_percent_and_the_light(self):
         self.assertIsNone(api._screen_view(self.cfg, self.fresh(), agent.health(self.cfg, self.fresh()))["brightness"])
         self.report(screen={"on": True, "brightness": 77, "lux": 12.5})

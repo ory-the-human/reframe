@@ -300,8 +300,17 @@ reach the frame within a second or two, because the server pings it.
   (Android's own, which follows the room's light). The agent applies it at start and
   whenever the value or `brightness_seq` changes. `brightness_seq` goes up with every
   API change of the setting, even to the value it already has, so the owner can apply
-  it again after someone changed the brightness on the frame. In between, the agent
-  doesn't fight changes made on the frame.
+  it again.
+- **Changes made on the frame become the setting.** When someone sets the brightness on
+  the frame, on its settings panel or with Android's own controls (switching automatic
+  on or off, or moving the level while it's fixed; the level moving by itself in
+  automatic doesn't count), the agent keeps it and sends it to the server with the
+  panel's settings (`POST /agent/v1/display` with `brightness`: a percent, or `null`
+  for automatic). A change with Android's controls counts once it has been steady for
+  2 seconds. Until the config carries the new value (at most 2 minutes), the agent
+  doesn't put the old one back, unless `brightness_seq` changes meanwhile: an explicit
+  change from reframe or Home Assistant wins. So the frame, reframe and Home Assistant
+  always show the same brightness.
 - Agents before 0.5.0 ignore all of these. The server offers screen control only for
   frames whose agent reports 0.5.0 or later.
 

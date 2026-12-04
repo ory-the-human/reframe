@@ -150,6 +150,13 @@ def save_display(cfg: Config, frame: registry.FrameConfig, changes: dict[str, An
             frame.display[f"display_{key}"] = str(changes[key])
     if "sound" in changes:
         frame.display["display_sound"] = "yes" if changes["sound"] else "no"
+    if "brightness" in changes:
+        # The frame applied it already, so brightness_seq stays: nothing to apply again.
+        value = changes["brightness"]
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            frame.display["screen_brightness"] = str(min(100, value))
+        elif value is None:
+            frame.display.pop("screen_brightness", None)
     registry.update(cfg, frame)
 
 

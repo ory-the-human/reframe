@@ -87,6 +87,7 @@ public class AgentService extends Service {
         }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         screen = new Screen(power, prefs());
+        screen.resolver = getContentResolver();
         // First: at boot the kiosk is already waiting for the slideshow.
         mirror = new Mirror(this);
         localServer = new LocalServer(mirror, new Wifi(this), screen, slideshow);
@@ -246,6 +247,12 @@ public class AgentService extends Service {
             long now = SystemClock.elapsedRealtime();
             try {
                 screen.tick(config == null ? null : config.optJSONObject("screen"), now);
+                int outside = screen.outsideBrightness(now);
+                if (outside >= 0) {
+                    // Set with Android's own controls: it becomes the frame's setting on the server.
+                    mirror.change(new JSONObject().put("brightness", outside == 0 ? JSONObject.NULL : (Object) outside));
+                    mirror.wake();
+                }
                 // The screen or the slideshow changed here (a touch, the dark, a hold ending, a new photo): tell the server now.
                 if (reported != null && !reported.equals(state())) checkInSoon(false);
                 if (now >= nextReport) {
@@ -350,14 +357,11 @@ public class AgentService extends Service {
     }
 
     private int brightness() {
-        return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1);
+        return screen.brightnessValue();
     }
 
-    /** "auto" or "fixed", as the frame has it now; null if unknown. */
     private String brightnessMode() {
-        int mode = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, -1);
-        return mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC ? "auto"
-                : mode == Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL ? "fixed" : null;
+        return screen.brightnessMode();
     }
 
     /** What the report says about the screen (apart from the light) and the slideshow, as one string to compare. */

@@ -14,6 +14,7 @@ public class ScreenRulesTest {
         notFollowing();
         followingAgain();
         brightness();
+        outsideBrightness();
         if (failures > 0) {
             System.out.println(failures + " failed");
             System.exit(1);
@@ -89,6 +90,22 @@ public class ScreenRulesTest {
         s.decide(true, null, false, NO_LUX, NO_DARK, 30000, 0);
         s.decide(false, null, false, NO_LUX, NO_DARK, 30000, 1000);
         check("switches even when the decision is the same", s.decide(true, null, false, NO_LUX, NO_DARK, 30000, 2000), Boolean.TRUE);
+    }
+
+    static void outsideBrightness() {
+        ScreenRules r = new ScreenRules();
+        long own = 0;
+        check("nothing applied yet", r.outsideBrightness(40, -1, 10_000, own), -1);
+        check("unknown now", r.outsideBrightness(-1, 0, 10_000, own), -1);
+        check("as the agent set it", r.outsideBrightness(0, 0, 10_000, own), -1);
+        check("just after the agent's own change", r.outsideBrightness(40, 0, 3_000, own), -1);
+        check("first seen", r.outsideBrightness(40, 0, 10_000, own), -1);
+        check("still moving", r.outsideBrightness(45, 0, 11_000, own), -1);
+        check("not settled yet", r.outsideBrightness(45, 0, 12_500, own), -1);
+        check("settled: adopted", r.outsideBrightness(45, 0, 13_000, own), 45);
+        check("then as expected", r.outsideBrightness(45, 45, 14_000, own), -1);
+        r.outsideBrightness(0, 45, 20_000, own);
+        check("automatic on, settled", r.outsideBrightness(0, 45, 22_000, own), 0);
     }
 
     static void brightness() {

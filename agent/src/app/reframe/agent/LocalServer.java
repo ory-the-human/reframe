@@ -115,7 +115,13 @@ final class LocalServer extends Thread {
             if (m.group(1) == null) send(out, "200 OK", "text/html; charset=utf-8", STARTING.getBytes("UTF-8"));
             else send(out, "503 Service Unavailable", "text/plain", "Starting".getBytes("UTF-8"));
         } else if ("/settings".equals(m.group(1))) {
-            mirror.change(new JSONObject(body));
+            JSONObject changes = new JSONObject(body);
+            if (changes.has("brightness")) {
+                // Applied here at once; the server hears of it with the other settings.
+                screen.setBrightnessNow(changes.isNull("brightness") ? 0 : changes.optInt("brightness"), SystemClock.elapsedRealtime());
+            }
+            mirror.change(changes);
+            mirror.wake();
             send(out, "200 OK", "application/json", "{\"ok\": true}".getBytes("UTF-8"));
         } else if ("/screen".equals(m.group(1))) {
             send(out, "200 OK", "application/json", screen("POST".equals(request[0]) ? body : null).getBytes("UTF-8"));
@@ -147,7 +153,11 @@ final class LocalServer extends Thread {
         }
         JSONArray actions = new JSONArray();
         for (String[] a : slideshow.take(SystemClock.elapsedRealtime())) actions.put(new JSONObject().put("id", a[0]).put("action", a[1]));
-        return new JSONObject().put("on", screen.isOn()).put("paused", slideshow.paused).put("actions", actions).toString();
+        int value = screen.brightnessValue();
+        JSONObject brightness = new JSONObject().put("auto", "auto".equals(screen.brightnessMode()))
+                .put("percent", value < 0 ? JSONObject.NULL : (Object) Math.round(value * 100 / 255f));
+        return new JSONObject().put("on", screen.isOn()).put("paused", slideshow.paused).put("actions", actions)
+                .put("brightness", brightness).toString();
     }
 
     private static void send(OutputStream out, String status, String type, byte[] body) throws Exception {

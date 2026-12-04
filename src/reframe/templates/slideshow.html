@@ -61,6 +61,8 @@
       <span><button id="slower">−</button> <b id="interval"></b> <button id="faster">+</button></span></div>
     <label class="row">Sound <input type="checkbox" id="sound"></label>
     <div class="row">Volume <input type="range" id="volume" min="0" max="100"></div>
+    <label class="row brightness" style="display: none">Automatic brightness <input type="checkbox" id="autobright"></label>
+    <div class="row brightness" style="display: none">Brightness <input type="range" id="brightness" min="1" max="100"></div>
     <div class="row"><button id="wifi">Wi-Fi</button> <button id="close">Close</button></div>
   </div>
   <div id="wifiview" hidden>
@@ -100,6 +102,7 @@
   var paused = false;    // the owner paused the slideshow (from the agent): no timer, a video stands still
   var showing = null;    // {id, kind, since} of the slide on screen, for the agent
   var doneActions = [];  // ids of the agent's nexts and previouses already done
+  var frameBrightness = null; // {auto, percent} from agents that set the brightness
   var updateAt = null;   // the server's address, when the owner has an update to do there
 
   // Each screen can override the shared settings: ?interval=10&layout=pair&orientation=portrait&shuffle=no&fill=black&date=no
@@ -368,6 +371,7 @@
     if (!agentHere) return;
     fetch(base + "/screen", { method: "POST", cache: "no-store", body: JSON.stringify({ showing: showing, paused: paused }) })
       .then(function (r) { return r.json(); }).then(function (s) {
+        if (s.brightness) { frameBrightness = s.brightness; if (panel.style.display === "block") showBrightness(); }
         if (typeof s.paused === "boolean" && s.paused !== paused) setPaused(s.paused);
         (s.actions || []).forEach(function (a) {
           if (doneActions.indexOf(a.id) >= 0) return;
@@ -462,6 +466,17 @@
     $("interval").textContent = display.interval + " s";
     $("sound").checked = display.sound;
     $("volume").value = display.volume;
+    showBrightness();
+  }
+  // Only agents that set the brightness report it.
+  var brightnessMoving = false;
+  function showBrightness() {
+    var rows = document.querySelectorAll("#panel .brightness");
+    // Not `hidden`: the rows' display: flex would override it.
+    for (var i = 0; i < rows.length; i++) rows[i].style.display = frameBrightness ? "" : "none";
+    if (!frameBrightness || brightnessMoving) return;
+    $("autobright").checked = frameBrightness.auto;
+    if (frameBrightness.percent != null) $("brightness").value = frameBrightness.percent;
   }
   // Applies at once on the frame; the agent passes it on to the server.
   function save(changes) {
@@ -476,6 +491,19 @@
   $("faster").addEventListener("click", function () { step(1); });
   $("sound").addEventListener("change", function () { save({ sound: this.checked }); });
   $("volume").addEventListener("change", function () { save({ volume: parseInt(this.value, 10) }); });
+  // Automatic follows the room's light; the slider fixes the brightness, which turns automatic off.
+  $("autobright").addEventListener("change", function () {
+    var percent = parseInt($("brightness").value, 10);
+    frameBrightness = { auto: this.checked, percent: percent };
+    save({ brightness: this.checked ? null : percent });
+  });
+  $("brightness").addEventListener("input", function () { brightnessMoving = true; $("autobright").checked = false; });
+  $("brightness").addEventListener("change", function () {
+    brightnessMoving = false;
+    var percent = parseInt(this.value, 10);
+    frameBrightness = { auto: false, percent: percent };
+    save({ brightness: percent });
+  });
 
   // Wi-Fi: the nearby networks, and joining one. The list refreshes while it's open.
   var wifiTimer = null, joining = null;
