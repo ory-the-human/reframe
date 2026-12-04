@@ -201,7 +201,9 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
     what reframe asks the frame for.
   - `brightness`: the screen's brightness as the frame last reported it, 0–100 %, or
     null before it does. It's what the frame has, whether reframe set it (the
-    `screen_brightness` setting) or someone changed it on the frame.
+    `screen_brightness` setting) or someone changed it on the frame. In automatic it's
+    the level automatic brightness picked, read from the screen's backlight with each
+    report (up to a minute old).
   - `lux`: the light in the room as the frame last reported it, or null for frames
     without a light sensor.
   - `hand_control`: whether the screen can be turned on or off and stop following the

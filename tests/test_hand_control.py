@@ -78,6 +78,15 @@ class HandControlTest(unittest.TestCase):
 
     # Brightness
 
+    def test_in_automatic_the_view_has_the_backlights_real_level(self):
+        view = lambda: api._screen_view(self.cfg, self.fresh(), agent.health(self.cfg, self.fresh()))["brightness"]
+        self.report(screen={"on": True, "brightness": 245, "brightness_mode": "auto", "brightness_level": 37})
+        self.assertEqual(view(), 37)
+        self.report(screen={"on": True, "brightness": 245, "brightness_mode": "auto"})  # no backlight found
+        self.assertEqual(view(), 96)
+        self.report(screen={"on": True, "brightness": 77, "brightness_mode": "fixed", "brightness_level": 37})
+        self.assertEqual(view(), 30)
+
     def test_brightness_set_on_the_frames_panel_is_saved_without_applying_it_again(self):
         seq = self.fresh().brightness_seq
         post = lambda changes: self.client.post("/agent/v1/display", json=changes, headers={"Authorization": "Bearer " + self.frame.agent_key})

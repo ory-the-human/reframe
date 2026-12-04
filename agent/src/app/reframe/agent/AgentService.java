@@ -392,6 +392,10 @@ public class AgentService extends Service {
         s.put("brightness", brightness());
         String mode = brightnessMode();
         if (mode != null) s.put("brightness_mode", mode);
+        if ("auto".equals(mode)) {
+            Object[] level = screen.level();
+            if (level != null) s.put("brightness_level", level[1]).put("brightness_level_from", level[0]);
+        }
         // The panel's real size, with the status and navigation bars: the server sizes photos to it.
         DisplayMetrics size = new DisplayMetrics();
         ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(size);

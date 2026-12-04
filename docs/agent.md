@@ -328,6 +328,15 @@ reach the frame within a second or two, because the server pings it.
   no longer has it.
 - `brightness` stays the raw system value (0–255). `brightness_mode` is `auto` or
   `fixed` (Android's `screen_brightness_mode` 1 or 0), left out if the agent can't read it.
+- `brightness_level`: in automatic only, the screen's real level in percent, read as
+  root from the backlight (`/sys/class/backlight/*`), else the LCD's LED
+  (`/sys/class/leds/lcd-backlight`), else the level automatic brightness picked
+  (`mScreenAutoBrightness` in `dumpsys display`, 0–255). `brightness_level_from` says
+  which: `backlight`, `leds` or `display`.
+  Android doesn't write the level automatic brightness picks to the setting, so
+  `brightness` keeps an old value then. Left out when there's no backlight to read. It's
+  read with each report, so it can be up to a minute old, and changes in it don't make
+  the agent check in.
 
 ### On the server
 

@@ -15,6 +15,7 @@ public class ScreenRulesTest {
         followingAgain();
         brightness();
         outsideBrightness();
+        backlight();
         if (failures > 0) {
             System.out.println(failures + " failed");
             System.exit(1);
@@ -90,6 +91,18 @@ public class ScreenRulesTest {
         s.decide(true, null, false, NO_LUX, NO_DARK, 30000, 0);
         s.decide(false, null, false, NO_LUX, NO_DARK, 30000, 1000);
         check("switches even when the decision is the same", s.decide(true, null, false, NO_LUX, NO_DARK, 30000, 2000), Boolean.TRUE);
+    }
+
+    static void backlight() {
+        Object[] l = ScreenRules.level("backlight 128 255\n");
+        check("backlight source", l[0], "backlight");
+        check("level of max", l[1], 50);
+        check("leds", ScreenRules.level("leds 1000 4000")[1], 25);
+        check("display", ScreenRules.level("display 255 255")[1], 100);
+        check("none", ScreenRules.level(""), null);
+        check("no root", ScreenRules.level(null), null);
+        check("garbage", ScreenRules.level("leds x y"), null);
+        check("max 0", ScreenRules.level("leds 5 0"), null);
     }
 
     static void outsideBrightness() {
