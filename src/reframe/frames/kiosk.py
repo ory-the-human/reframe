@@ -41,11 +41,11 @@ KIOSK_PREFS_DIR = f"/data/data/{KIOSK_PKG}/shared_prefs"
 KIOSK_PREFS = f"{KIOSK_PREFS_DIR}/user_settings.xml"
 
 AGENT_PKG = "app.reframe.agent"
-AGENT_VERSION = "0.4.5"
+AGENT_VERSION = "0.5.0"
 # The published release of the agent (agent/release.sh writes these). AGENT_APK
 # overrides it with a local build (agent/build.sh).
-AGENT_APK_URL = "https://github.com/ory-the-human/reframe/releases/download/agent-v0.4.5/reframe-agent-0.4.5.apk"
-AGENT_APK_SHA256 = "8d5170ea864392d55e4784aa953ed0d14766345b0ee36e6f3497bc946bcf5e2d"
+AGENT_APK_URL = "https://github.com/ory-the-human/reframe/releases/download/agent-v0.5.0/reframe-agent-0.5.0.apk"
+AGENT_APK_SHA256 = "c373b4b572a23ca0e668f02249ddb75740b1452dddd05de32830d8e7c48bf575"
 
 Progress = Callable[[str, int], None]  # (what's happening, percent done)
 
