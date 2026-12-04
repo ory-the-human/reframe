@@ -60,6 +60,8 @@ The agent's source is in `agent/`. Build it with `agent/build.sh`. To install a
 local build on kiosk frames instead of the pinned release, set `AGENT_APK` to the
 APK's path. Agent releases are built by the `Agent release` workflow from
 `agent-v*` tags; see [agent.md](agent.md).
+`agent/test.sh` tests the logic that needs no Android (the schedule and the screen hold)
+with a plain JDK; CI runs it with the server's tests.
 
 ## Releasing the server
 

@@ -23,8 +23,8 @@ code as the matching web page, so it checks input the same way.
 
   Codes: `bad_request`, `invalid` (a value the web UI would refuse too),
   `unauthorized` (401), `cross_origin` (403), `not_found`, `method_not_allowed`,
-  `conflict`, `busy`, `kiosk`, `no_agent`, `no_update` (409), `json_required` (415),
-  `server_error` (500).
+  `conflict`, `busy`, `kiosk`, `no_agent`, `agent_too_old`, `no_update` (409),
+  `json_required` (415), `server_error` (500).
 - **Times** are Unix timestamps in seconds.
 - **Polling.** `GET /api/v1/state` returns everything in one reply. Every JSON GET
   reply has an `ETag`. Send it back as `If-None-Match`, and you get a bare `304` while
@@ -100,12 +100,14 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
   "last_sync": {"finished": 1764700042.0, "error": null, "note": "",
                 "albums": [{"album": "Family", "added": 2, "kept": 410, "removed": 0, "resized": 0, "waiting": 0, "failed": 0, "note": ""}]},
   "agent": {
-    "online": true, "reported_at": 1764700100, "agent_version": "0.4.5", "update_error": null, "config_current": true,
+    "online": true, "reported_at": 1764700100, "agent_version": "0.5.0", "update_error": null, "config_current": true,
     "temperatures": {"cpu": 48.0}, "temp": 48.0, "load": [0.8, 0.7, 0.6], "cpus": 4, "mem_pct": 61.2,
     "mem_total_mb": 1985.0, "storage_free_mb": 9120.5, "storage_total_mb": 11900.0, "uptime": 86400.0,
     "time": "…", "timezone": "Europe/Amsterdam", "screen": {"on": true, "lux": 120.0},
     "foreground": "…", "adb": "off", "fixes": [{"at": 1764600000, "what": "restarted the kiosk"}]
   },
+  "screen": {"on": false, "why": "hold", "text": "Off: held by hand until the schedule changes",
+             "hold": {"id": "h-5f2a9c", "on": false, "until": null}, "hand_control": true},
   "screenshot": {"at": 1764690000.0, "requested": false},
   "reboot_requested": false,
   "slideshow_url": "http://192.168.1.10:1992/show/…",
@@ -126,6 +128,14 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
 - `last_sync`: this frame's part of the last full sync, or null.
 - `agent`: the kiosk agent's last report, or null for frames without an agent or
   before the first report. `online` is false after 3 minutes without a report.
+- `screen`: the screen of a frame with an agent; null for other frames.
+  - `on` and `why`: the screen as the agent last reported it, or null before it does.
+    `why` is what decided it: `schedule`, `dark` (the room), `touch`, `hold` (held by
+    hand) or `on`.
+  - `text`: the same in a sentence, as the frame's page shows it.
+  - `hold`: the screen held on or off by hand (below), or null. `until` is a Unix
+    time, or null for "until the schedule next changes".
+  - `hand_control`: whether the screen can be held on or off: from agent 0.5.0.
 - `screenshot`: when the last screenshot arrived, and whether one has been asked
   for. Null for frames without an agent.
 - `check`: the result of the last connection check since the server started.
@@ -188,6 +198,26 @@ and true or false work too. `null` or `""` goes back to the server's default. Va
 are checked as on the frame's page, and nothing is saved if one is invalid (400).
 Returns the frame.
 
+`screen_brightness` sets a kiosk frame's brightness, from 1 to 100 (percent); `null`
+leaves the frame's own brightness alone. Agents before 0.5.0 ignore it.
+
+### `PUT /api/v1/frames/<id>/screen` and `DELETE …/screen`
+
+```json
+{"on": false, "until": 1764730000}
+```
+
+`PUT` holds the screen on or off, whatever the schedule and room light, until `until`
+(a Unix time). Without `until`, or with `null`, the hold lasts until the schedule next
+switches the screen on or off; with no schedule, until it's removed. A touch still
+wakes a screen held off for 5 minutes. Setting a hold replaces the one before.
+`DELETE` goes back to the schedule. Both return the frame; the frame picks the change
+up within a few seconds.
+
+Frames without an agent get a 409 `no_agent`, and frames whose agent is older than
+0.5.0 a 409 `agent_too_old` (see `screen.hand_control`). An `until` that has passed
+gets a 400 `invalid`.
+
 ### `POST /api/v1/frames/<id>/albums`
 
 `{"album": "<album id>", "show": true}` shows one album or hides it, and
@@ -227,8 +257,8 @@ job as `GET …/kiosk`. If a job is already running for the frame, you get that 
 | Request | Reply |
 |---|---|
 | `POST /api/v1/sync` | 202 `{"started": true}`. Syncs every album. `{"album": "<id>"}` syncs one album. 409 `busy` while a sync runs. |
-| `POST /api/v1/frames/<id>/screenshot` | 202. The agent sends one within about a minute; watch `screenshot.at`. |
-| `POST /api/v1/frames/<id>/reboot` | 202. The frame reboots at its next report. |
+| `POST /api/v1/frames/<id>/screenshot` | 202. The agent sends one within a few seconds, or within about a minute with agents before 0.5.0; watch `screenshot.at`. |
+| `POST /api/v1/frames/<id>/reboot` | 202. The frame reboots within a few seconds, or at its next report with agents before 0.5.0. |
 | `POST /api/v1/frames/<id>/check` | 200 `{"ok": true, "info": {…}}` or `{"ok": false, "error": "…"}`: whether the server can reach the frame. |
 | `POST /api/v1/updates/agent` | 200 `{"approved": "0.4.6"}`: kiosk frames update to the newer agent. 409 `no_update` if there's none, or it needs a newer server. |
 

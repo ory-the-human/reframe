@@ -22,7 +22,7 @@ import java.util.Set;
 /**
  * Keeps a copy of the frame's slideshow on the frame: the page, the playlist and
  * the files, so LocalServer can play it while the server is off. Runs on its own
- * thread, once a minute. Settings changed on the frame apply here at once and go
+ * thread, once a minute and when the server pings. Settings changed on the frame apply here at once and go
  * to the server at the start of the next round.
  */
 final class Mirror implements Runnable {
@@ -33,6 +33,8 @@ final class Mirror implements Runnable {
     private final AudioManager audio;
     private final File cache, media;
     private volatile JSONObject slideshow;
+    private final Object wake = new Object();
+    private boolean woken;
 
     Mirror(Context context) {
         prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE);
@@ -55,10 +57,21 @@ final class Mirror implements Runnable {
                 Log.w(AgentService.TAG, "mirror: " + e);
             }
             try {
-                Thread.sleep(ROUND_MS);
+                synchronized (wake) {
+                    if (!woken) wake.wait(ROUND_MS);
+                    woken = false;
+                }
             } catch (InterruptedException e) {
                 return;
             }
+        }
+    }
+
+    /** Starts the next round now, or right after the one running. */
+    void wake() {
+        synchronized (wake) {
+            woken = true;
+            wake.notify();
         }
     }
 

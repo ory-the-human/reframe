@@ -230,6 +230,11 @@ def _show_frame(cfg: config.Config, f: registry.FrameConfig) -> None:
         print(f"{'schedule':>12}: {'off ' + schedule['off'] + ' to ' + schedule['on'] if schedule else 'always on'}{own['schedule']}")
         dark = f"off below {screen['dark_lux']} lux for {screen['dark_seconds']} s" if screen["dark"] else "ignored"
         print(f"{'room light':>12}: {dark}{own['dark'] or own['dark_lux'] or own['dark_seconds']}")
+        brightness = f"{screen['brightness']}%" if screen["brightness"] else "the frame's own"
+        print(f"{'brightness':>12}: {brightness}{own['brightness']}")
+        if f.hold:
+            until = agent.clock(f.hold["until"]) if f.hold["until"] else "the schedule changes"
+            print(f"{'held':>12}: {'on' if f.hold['on'] else 'off'} by hand until {until}")
         print(f"{'kiosk':>12}: {f.kiosk.get('app')} {f.kiosk.get('app_version')}, plays {f.kiosk.get('start_url')}")
         print(f"{'':>12}  password: `reframe kiosk show {shlex.quote(f.name)}`")
         if f.kiosk.get("close_adb") is False:
@@ -626,7 +631,12 @@ def main() -> None:
 
     args = parser.parse_args()
     try:
-        args.func(config.load(), args)
+        if args.func is cmd_web:
+            args.func(config.load(), args)
+        else:
+            # Agents hear of a change made here at once, as from the web UI.
+            with agent.poking_changes():
+                args.func(config.load(), args)
     except frames.FrameError as e:
         sys.exit(f"error: {e}")
 

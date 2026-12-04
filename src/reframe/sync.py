@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
-from . import frames as frames_mod, video
+from . import agent, frames as frames_mod, video
 from .config import Config
 from .frames import FrameConfig, FrameError
 from .frames.cozyla_adb import NEEDS_KIOSK
@@ -208,6 +208,8 @@ def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, lo
                 adapter.close()
         if not dry_run:
             db.commit()
+            if frame.agent_key and any(a.added or a.removed or a.resized for a in result.albums):
+                agent.poke(cfg, frame)
         results.append(result)
     return results
 

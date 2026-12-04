@@ -6,7 +6,8 @@ adb hangs now and then until the frame is power-cycled.
 
 **Status:** the server side is done (settings, the two endpoints below, the health
 pages and CLI). The app (`agent/`) runs the screen schedule, dark-room sleep, the
-clock, the watchdog and health reports, and kiosk setup installs it.
+owner's hand control of the screen and brightness, the clock, the watchdog and health
+reports, and kiosk setup installs it.
 
 ## Building and releasing
 
@@ -43,7 +44,12 @@ when `$AGENT_KEYSTORE` is unset, so a missing key in CI fails the build.
 ## What it does
 
 - **Screen:** turns the screen off and on following the frame's schedule and the
-  room light (below), on the frame itself, also while the server is off.
+  room light (below), on the frame itself, also while the server is off. From agent
+  0.5.0 the owner can also hold it on or off by hand and set its brightness (see
+  "Hand control and pings").
+- **Pings:** from agent 0.5.0 it listens on port 1993 for the server's ping and checks
+  in at once, so changes, screenshots and reboots arrive within a second or two
+  (see "Hand control and pings").
 - **Watchdog:** checks every 30 s, on its own thread, and puts back:
   - the packages in `keep_disabled` (the frame's own app, on a Cozyla `com.cozyla.frame`), if they're turned on;
   - the agent and the kiosk on the firmware's keep-alive list (`keep_alive_setting`);
@@ -111,7 +117,8 @@ page's own address (`/show/<key>`) doesn't count, since the kiosk's waiting page
 
 ## Talking to the server
 
-The agent calls the server; the server never calls the frame. Every request
+The agent calls the server. The server only ever pings it, from agent 0.5.0, to
+make it call sooner (see "Hand control and pings"). Every request
 carries the frame's agent key: `Authorization: Bearer <key>`. The key is written
 onto the frame at setup (`reframe agent FRAME` shows it, and the config, for
 testing by hand). A wrong or missing key gets `401`.
@@ -144,6 +151,7 @@ testing by hand). A wrong or missing key gets `401`.
 - `dark`: turn the screen off after the room has been below `dark_lux` for
   `dark_seconds`, and back on when it's lit again. Outside the schedule's hours the
   screen stays off whatever the light. A touch turns it on for 5 minutes at any time.
+- `hold` and `brightness` (from server 0.1.9): see "Hand control and pings".
 - `kiosk.settings` are the kiosk's `shared_prefs/user_settings.xml` keys and values
   (without its password); `kiosk` is `null` when the frame isn't a kiosk.
 - `keep_disabled`, `keep_alive_setting` and `close_adb` come from the frame's
@@ -175,16 +183,21 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
   "cpus": 4,
   "memory": {"total_kb": 1015808, "available_kb": 420000},
   "storage": {"total_kb": 5200000, "free_kb": 3100000},
-  "screen": {"on": true, "why": "schedule", "lux": 40, "brightness": 180, "width": 800, "height": 1280},
+  "screen": {"on": true, "why": "schedule", "hold": null, "hold_ended": null, "lux": 40, "brightness": 180,
+             "width": 800, "height": 1280},
   "foreground": "uk.nktnet.webviewkiosk",
   "fixes": [{"at": 1795000000, "what": "Turned the Cozyla app off again"}],
   "local_port": 1992,
+  "events_port": 1993,
   "ip": "192.168.1.50"
 }
 ```
 
 - `temperatures` in °C, by sensor name. `screen.why`: what decided the screen's
-  state (`schedule`, `dark`, `touch`, `on`). `screen.width` and `screen.height` are
+  state (`schedule`, `dark`, `touch`, `on`, and from agent 0.5.0 `hold`).
+  `screen.hold` and `screen.hold_ended` (from agent 0.5.0): the hold being applied and
+  the config's hold once it has ended, or `null`; see "Hand control and pings".
+  `screen.brightness` is the raw system value (0–255). `screen.width` and `screen.height` are
   the panel's size in pixels, with the status and navigation bars
   (`Display.getRealMetrics`), in the screen's current rotation; from the agent release
   after 0.4.4. The server fits photos and videos to the longer side unless the frame's
@@ -193,6 +206,8 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
   report; `at` is a Unix time. A fix may have `detail` (text, kept up to 2000
   characters), shown folded under it on the frame's page.
 - `local_port`: sent once the agent can serve the slideshow itself (below).
+- `events_port`: sent once the agent listens for the server's ping (from agent 0.5.0;
+  see "Hand control and pings").
 - `ip`: the frame's Wi-Fi IPv4 address (from agent 0.4.2). The server keeps the frame's adb
   address current from it, keeping the port (default 5555).
 - The reply is `{"ok": true, "config_version": "…"}`. When that differs from the
@@ -204,6 +219,131 @@ The server keeps the latest report, 12 hours of history (temperature, load, memo
 screen) and the last 50 fixes per frame in `/data/agents/<frame id>.json`. A frame
 counts as offline after 3 minutes without a report.
 
+## Hand control and pings (agent 0.5.0, server 0.1.9)
+
+The owner can turn a kiosk frame's screen on or off by hand and set its brightness,
+from the frame's page, the JSON API or Home Assistant. Changes, screenshots and reboots
+reach the frame within a second or two, because the server pings it.
+
+### The ping: `POST http://<frame ip>:1993/v1/poke`
+
+- The agent listens on port 1993 on all interfaces. This is a separate listener from the
+  local slideshow, which stays on `127.0.0.1`. It answers `POST /v1/poke` with `204` and
+  everything else with `404`. It reads and ignores a body of up to 1 KB, and closes the
+  connection after one request.
+- A poke means "check in now": the agent sends its report at once, and runs a copy
+  round of the local slideshow. The report's reply brings a new `config_version`, a
+  screenshot request or a reboot, as it does every minute.
+- The agent also checks in again, within the same rate limit, after any check-in that
+  brought a new config (that report still had the old state), and when a hold ends on
+  the frame. So the server sees the result of a change within a few seconds.
+- **Rate limit:** at most one check-in every 2 seconds. Pokes that arrive in that window
+  lead to a single check-in when it ends.
+- **No authentication:** a forged poke can only cause a check-in with the server the
+  agent already trusts, using its own key.
+- The agent reports `"events_port": 1993` once it's listening. The server pings only
+  frames that report it, at the `ip` they report, with a 2-second timeout and no retry.
+  A failed ping costs nothing: the frame still checks in every `report_seconds`.
+- **When the server pings:** after
+  - any change to the frame's config: its settings, the server-wide defaults, a hold,
+    or anything else that changes `version`;
+  - a screenshot or reboot request;
+  - a sync that changed the frame's files.
+
+  Pings to one frame within 300 ms are merged into one.
+
+### In the config: `screen.hold` and `screen.brightness`
+
+```json
+"screen": {
+  "schedule": {"off": "23:00", "on": "07:00"},
+  "dark": true, "dark_lux": 5, "dark_seconds": 30,
+  "hold": {"id": "h-5f2a9c", "on": false, "until": null},
+  "brightness": 80
+}
+```
+
+- `hold` is `null` when there's none. While a hold lasts, the screen is on or off as it
+  says, whatever the schedule and room light. A touch still wakes a screen held off,
+  for the usual 5 minutes.
+  - `until` is a Unix time, or `null` for "until the schedule next changes": the hold
+    ends at the first switch of the schedule (to its on or off hours) after the agent
+    first saw this hold. With no schedule, a `null` hold lasts until it's removed.
+  - The agent remembers the ids of holds that have ended, across restarts, and never
+    applies one again. It reports the end (below), and the server then removes the hold.
+  - A new hold has a new `id`. Setting the same state again makes a new hold.
+- `brightness`: 1–100 percent of the panel's range, or `null` to leave the frame's own
+  brightness alone. The agent applies it when the value changes and at start, and turns
+  automatic brightness off while one is set. It doesn't fight changes made on the frame
+  until the value changes again.
+- Agents before 0.5.0 ignore both. The server offers hand control only for frames
+  whose agent reports 0.5.0 or later.
+
+### In the report
+
+```json
+"screen": {"on": false, "why": "hold", "hold": "h-5f2a9c", "hold_ended": null, "brightness": 204, …},
+"events_port": 1993
+```
+
+- `why` can now also be `hold`.
+- `hold` is the id of the hold being applied, or `null`.
+- `hold_ended` is the id of a hold that has ended, sent in every report until the config
+  no longer has it.
+- `brightness` stays the raw system value (0–255).
+
+### On the server
+
+- A frame has at most one hold. Setting one replaces it. It's removed when the owner
+  goes back to the schedule, when the agent reports it ended, or when `until` has
+  passed.
+- `screen_brightness` is a kiosk-only frame setting: a number from 1 to 100, or empty
+  for "the frame's own".
+- Details of the server's side:
+  - Hand control is offered when the latest report's `agent_version` starts with a
+    version of 0.5.0 or later (`0.5.0`, `0.5.1-dev`). A local build must report such a
+    version too.
+  - `until` is stored as whole seconds. The server removes a hold whose `until` has
+    passed when it builds a config or gets a report; the agent ends it at `until` by
+    itself.
+  - `hold_ended` removes the hold only when it's the current hold's id. Others are
+    ignored.
+  - The ping is `POST /v1/poke` with an empty body. The server ignores the reply.
+    It uses the latest report's `ip` (IPv4) and `events_port` (a whole number from 1
+    to 65535), so reports must keep sending both.
+  - "Its settings" includes the slideshow settings (`/agent/v1/slideshow`'s `display`),
+    which aren't in the config.
+  - The server doesn't ping after the agent's own calls: reports, and settings
+    changed on the frame (`/agent/v1/display`).
+
+### On the frame
+
+How agent 0.5.0 fills in what the above leaves open:
+
+- **Pings:** pokes are handled one at a time, with a 2-second socket timeout and at most
+  8 KB of headers. The 2-second window counts from the start of the last check-in,
+  including the regular one, and a poke's check-in also restarts the `report_seconds`
+  wait. The copy round starts at once, or right after the one running. If the listener
+  fails, it listens again 5 s later (also while the port is taken), and the report leaves
+  out `events_port` until it does.
+- **A hold until the schedule switches:** when the agent first sees a hold, it saves its
+  id and the time (wall clock), so a restart doesn't move its end. The end is the first
+  time after that at which the local time reaches the schedule's `off` or `on`, worked
+  out from the schedule in the current config: a schedule changed meanwhile moves it,
+  and one whose switch already passed ends the hold at once. Before the clock has been
+  set since boot (earlier than 2024), the agent applies holds but neither starts one's
+  wait nor ends one.
+- **Switching:** a hold starting, ending or being removed switches the screen to what it
+  now should be, even if a hand change on the frame made it differ. A new hold also
+  ends a touch's 5 minutes from before it.
+- **Ended holds:** the last 20 ids are kept in the agent's prefs (`holds_ended`). The
+  report's `hold_ended` is the config's hold when it's one of them.
+- **Brightness:** the percent maps to `round(percent × 255 / 100)` (80 → 204). The agent
+  sets `screen_brightness_mode` 0 and `screen_brightness` with `settings put system`
+  as root, like its other system settings, at start and whenever the value changes,
+  retrying a failed write after a minute. Going back to `null` leaves the brightness
+  and the automatic mode as they are.
+
 ## Local slideshow
 
 From agent 0.3.0 the kiosk plays the slideshow from the agent on
@@ -211,7 +351,7 @@ From agent 0.3.0 the kiosk plays the slideshow from the agent on
 same `slideshow.html`. Photos and videos keep playing while the server is off, with
 the last display settings and dates.
 
-- **Copy:** once a minute, on its own thread, the agent fetches
+- **Copy:** once a minute, and when the server pings (from agent 0.5.0), on its own thread, the agent fetches
   `GET /agent/v1/slideshow`: the playlist `/show/<key>/playlist` gives
   (`display`, `items` with `name`, `type`, `taken`) plus the rendered page as `page`.
   It saves that as `files/slideshow.json`, deletes files no longer listed and downloads
@@ -363,7 +503,9 @@ agent release waiting for approval. Agents from 0.4.2 pass it on (below).
 - **Touch:** a tap wakes a screen that's fully off (Android's own wake). The agent
   takes any wake it didn't cause as a touch and keeps the screen on for 5 minutes.
 - **Auto-brightness:** Android's adaptive brightness is on and dims the screen as
-  soon as the room darkens, before the agent turns it off.
+  soon as the room darkens, before the agent turns it off. While the config sets a
+  brightness, the agent turns it off (`settings put system screen_brightness_mode 0`
+  as root, then `screen_brightness`).
 - **Temperatures:** `/sys/class/thermal/thermal_zone0` (`sunxi-therm`, the chip, in
   °C, 47–50 idle) and an ambient temperature sensor (`AW`).
 - **Load and memory:** 2 cores, 1 GB RAM. `/proc/meminfo` has no `MemAvailable`, so

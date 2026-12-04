@@ -64,7 +64,7 @@ class WebTest(unittest.TestCase):
         frame = registry.add(self.cfg, "f", "cozyla_adb", address="x:5555", display={"screen_schedule": "20:30-08:00", "display_sound": "yes"})
         self.assertEqual(registry.display_for(self.cfg, frame), {"interval": 15, "volume": 50, "layout": "pair", "orientation": "auto",
                                                                  "shuffle": True, "fill": "blur", "date": True, "sound": True})
-        self.assertEqual(registry.screen_for(self.cfg, frame), {"schedule": {"off": "20:30", "on": "08:00"}, "dark": True, "dark_lux": 5, "dark_seconds": 30})
+        self.assertEqual(registry.screen_for(self.cfg, frame), {"schedule": {"off": "20:30", "on": "08:00"}, "dark": True, "dark_lux": 5, "dark_seconds": 30, "brightness": None})
         self.assertTrue(registry.converts_videos(self.cfg, frame))
 
     def test_thumbnails_only_from_the_media_folders(self):

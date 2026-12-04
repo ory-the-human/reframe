@@ -94,6 +94,21 @@ def _protect() -> Optional[Response]:
     return None
 
 
+# Any change made through the UI or the API that's news to a frame's agent pokes it.
+# Agents' own calls don't: they're checking in already.
+@app.before_request
+def _note_agent_states() -> None:
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not request.path.startswith(("/agent/", "/show/")):
+        g.agent_states = agent.states(config.load())
+
+
+@app.after_request
+def _poke_agents(reply: Response) -> Response:
+    if "agent_states" in g:
+        agent.poke_changed(config.load(), g.pop("agent_states"))
+    return reply
+
+
 def api_error(status: int, code: str, message: str) -> Response:
     """The JSON API's error reply (api.py)."""
     reply = jsonify(error={"code": code, "message": message})
@@ -383,7 +398,9 @@ def _sync_loop() -> None:
     time.sleep(30)
     while True:
         try:
-            updates.tick(config.load())
+            # It may approve an agent update by itself.
+            with agent.poking_changes():
+                updates.tick(config.load())
         except Exception as e:
             print(f"update check: {type(e).__name__}: {e}")
         try:
@@ -424,7 +441,8 @@ def _run_backup_job(action: str, source: str = "", key_text: str = "", upload: O
     try:
         cfg = config.load()
         if action == "restore":
-            r = backups.restore(cfg, source, key_text, progress, sync_lock=_sync_lock)
+            with agent.poking_changes():
+                r = backups.restore(cfg, source, key_text, progress, sync_lock=_sync_lock)
             _frame_checks.clear()
             _last_listing = None
             cfg = config.load()
@@ -723,6 +741,7 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow else None,
         "check": _frame_checks.get(frame.id),
         "health": health,
+        "screen": agent.screen(cfg, frame, health),
     }
 
 
@@ -965,6 +984,24 @@ def frame_reboot(frame_id: str):
     return redirect(url_for("frame_edit", frame_id=frame_id))
 
 
+@app.post("/frames/<frame_id>/screen")
+def frame_screen(frame_id: str):
+    """Turn the screen on or off by hand until the schedule changes, or go back to the schedule."""
+    cfg = config.load()
+    frame = _find_frame(cfg, frame_id)
+    to = request.form.get("to")
+    try:
+        if to in ("on", "off"):
+            agent.set_hold(cfg, frame, to == "on")
+        elif to == "schedule":
+            agent.clear_hold(cfg, frame)
+        else:
+            abort(400)
+    except frames.FrameError as e:
+        flash(str(e), "error")
+    return redirect(url_for("frame_edit", frame_id=frame_id))
+
+
 @app.get("/frames/<frame_id>/screenshot.png")
 def frame_screenshot_png(frame_id: str):
     path = agent.screenshot_file(config.load(), frame_id)
@@ -1006,6 +1043,7 @@ _kiosk_jobs: dict[str, dict[str, Any]] = {}
 _kiosk_lock = threading.Lock()
 
 
+@agent.poking_changes()
 def _run_kiosk_job(cfg: config.Config, frame: registry.FrameConfig, deprovisioning: bool, server: str) -> None:
     job = _kiosk_jobs[frame.id]
 
