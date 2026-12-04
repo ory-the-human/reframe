@@ -4,6 +4,8 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from unittest import mock
 
@@ -169,10 +171,10 @@ class HandControlTest(unittest.TestCase):
         self.client.post(f"/frames/{self.frame.id}/screen", data={"to": "off"})
         hold = self.fresh().hold
         self.assertFalse(hold["on"])
-        self.assertIn("Turning off by hand once the frame checks in", self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True))
+        self.assertIn("Turning off once the frame checks in", self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True))
         self.report(screen={"on": False, "why": "hold", "hold": hold["id"]})
         page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
-        self.assertIn("Held by hand until you go back to the schedule", page)
+        self.assertIn("Set by you until you go back to the schedule", page)
         self.assertIn("Back to schedule", page)
         self.client.post(f"/frames/{self.frame.id}/screen", data={"to": "schedule"})
         self.assertIsNone(self.fresh().hold)
@@ -188,11 +190,21 @@ class HandControlTest(unittest.TestCase):
         frame.display["screen_schedule"] = "23:00-07:00"
         registry.update(self.cfg, frame)
         self.assertEqual(agent.screen(self.cfg, self.fresh(), agent.health(self.cfg, self.frame))["text"],
-                         "Off: held by hand until the schedule changes")
+                         "Off: set by you until the schedule switches at " + agent.next_switch({"off": "23:00", "on": "07:00"}, None))
         frame.display.pop("screen_schedule")
         registry.update(self.cfg, frame)
         self.assertEqual(agent.screen(self.cfg, self.fresh(), agent.health(self.cfg, self.frame))["text"],
-                         "Off: held by hand until you go back to the schedule")
+                         "Off: set by you until you go back to the schedule")
+
+    def test_the_next_switch_is_on_the_frames_clock(self):
+        night = {"off": "23:00", "on": "07:00"}
+        at = lambda hhmm: datetime(2026, 12, 4, *map(int, hhmm.split(":")), tzinfo=ZoneInfo("Europe/Amsterdam")).timestamp()
+        self.assertEqual(agent.next_switch(night, "Europe/Amsterdam", at("12:00")), "23:00")
+        self.assertEqual(agent.next_switch(night, "Europe/Amsterdam", at("23:00")), "07:00")  # it switched just now
+        self.assertEqual(agent.next_switch(night, "Europe/Amsterdam", at("03:00")), "07:00")
+        self.assertEqual(agent.next_switch(night, "America/Chicago", at("12:00")), "07:00")  # 05:00 there
+        self.assertEqual(agent._when(at("20:30"), "Europe/Amsterdam", at("12:00")), "20:30")
+        self.assertEqual(agent._when(at("20:30") + 86400, "Europe/Amsterdam", at("12:00")), "Dec 05 20:30")
 
     # The API
 

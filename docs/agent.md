@@ -45,7 +45,7 @@ when `$AGENT_KEYSTORE` is unset, so a missing key in CI fails the build.
 
 - **Screen:** turns the screen off and on following the frame's schedule and the
   room light (below), on the frame itself, also while the server is off. From agent
-  0.5.0 the owner can also hold it on or off by hand and set its brightness (see
+  0.5.0 the owner can also turn it on or off themselves and set its brightness (see
   "Hand control and pings").
 - **Pings:** from agent 0.5.0 it listens on port 1993 for the server's ping and checks
   in at once, so changes, screenshots and reboots arrive within a second or two
@@ -228,7 +228,7 @@ counts as offline after 3 minutes without a report.
 
 ## Hand control and pings (agent 0.5.0, server 0.1.9)
 
-The owner can turn a kiosk frame's screen on or off by hand and set its brightness,
+The owner can turn a kiosk frame's screen on or off themselves and set its brightness,
 from the frame's page, the JSON API or Home Assistant. Changes, screenshots and reboots
 reach the frame within a second or two, because the server pings it.
 
