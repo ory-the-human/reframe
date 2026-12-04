@@ -9,30 +9,23 @@ import org.json.JSONObject;
 import java.util.TimeZone;
 
 /**
- * Decides whether the screen should be on, from the owner's hold, the schedule, the
- * room light and touches, and switches it when that decision changes. It acts only on
- * changes, so someone turning the screen on or off by hand isn't overruled until the
- * next one. Also sets the brightness the config asks for.
+ * Switches the screen as ScreenRules decides, from the config's screen settings and the
+ * owner's hold, and sets the brightness the config asks for.
  */
 final class Screen {
-    static final long TOUCH_MS = 5 * 60 * 1000;
-    static final long LIGHT_MS = 3 * 1000;  // lit this long before the screen comes back
     static final long OWN_ACTION_MS = 5 * 1000;
     static final long BRIGHTNESS_RETRY_MS = 60 * 1000;
 
     private final PowerManager power;
     private final SharedPreferences prefs;
     private final Hold hold;
+    private final ScreenRules rules = new ScreenRules();
 
     float lux = Float.NaN;
     long luxAt;
-    private long darkSince, lightSince;
-    private long touchUntil;
     private long ownActionUntil;
-    private Boolean lastWanted;
-    private int brightness = -1;  // the percent last applied, 0 for none, -1 before the first tick
     private long brightnessRetryAt;
-    String why = "on";
+    volatile String why = "on";
     /** For the report: the hold being applied, and the config's hold if it has ended, or null. */
     volatile String holdId, holdEnded;
 
@@ -50,8 +43,8 @@ final class Screen {
     /** The screen came on. If we didn't do it, someone touched it or pressed a button. */
     void onScreenOn(long now) {
         if (now > ownActionUntil) {
-            touchUntil = now + TOUCH_MS;
-            Log.i(AgentService.TAG, "screen turned on by hand; keeping it on for 5 minutes");
+            rules.touched(now);
+            Log.i(AgentService.TAG, "screen turned on on the frame; keeping it on for 5 minutes");
         }
     }
 
@@ -61,55 +54,26 @@ final class Screen {
 
     /** Called about once a second. */
     void tick(JSONObject screen, long now) {
-        boolean off = false;
-        String reason = "on";
+        boolean follow = screen == null || screen.optBoolean("follow_schedule", true);
+        JSONObject schedule = screen == null || !follow ? null : screen.optJSONObject("schedule");
+        boolean offHours = schedule != null && Schedule.inOffHours(schedule.optString("off"), schedule.optString("on"),
+                System.currentTimeMillis(), TimeZone.getDefault());
+        double darkLux = screen != null && screen.optBoolean("dark", false) ? screen.optDouble("dark_lux", 5) : Double.NaN;
+        long darkMs = screen == null ? 30000 : screen.optLong("dark_seconds", 30) * 1000;
 
-        JSONObject schedule = screen == null ? null : screen.optJSONObject("schedule");
-        if (schedule != null && Schedule.inOffHours(schedule.optString("off"), schedule.optString("on"),
-                System.currentTimeMillis(), TimeZone.getDefault())) {
-            off = true;
-            reason = "schedule";
-        }
-
-        if (screen != null && screen.optBoolean("dark", false) && !Float.isNaN(lux)) {
-            double threshold = screen.optDouble("dark_lux", 5);
-            if (lux < threshold) {
-                lightSince = 0;
-                if (darkSince == 0) darkSince = now;
-            } else {
-                if (lightSince == 0) lightSince = now;
-                if (now - lightSince >= LIGHT_MS) darkSince = 0;
-            }
-            if (!off && darkSince != 0 && now - darkSince >= screen.optLong("dark_seconds", 30) * 1000) {
-                off = true;
-                reason = "dark";
-            }
-        } else {
-            darkSince = lightSince = 0;
-        }
-
-        Boolean held = held(screen, schedule);
-        if (held != null) {
-            off = !held;
-            reason = "hold";
-        }
-
-        boolean wanted = !off;
-        if (off && now < touchUntil) {
-            wanted = true;
-            reason = "touch";
-        }
-        why = reason;
-
-        if (lastWanted == null || lastWanted != wanted) {
-            Log.i(AgentService.TAG, "screen should be " + (wanted ? "on" : "off") + " (" + reason + ")");
-            lastWanted = wanted;
+        Boolean wanted = rules.decide(follow, held(screen, schedule), offHours, lux, darkLux, darkMs, now);
+        why = rules.why;
+        if (wanted != null) {
+            Log.i(AgentService.TAG, "screen should be " + (wanted ? "on" : "off") + " (" + why + ")");
             set(wanted, now);
         }
         brightness(screen, now);
     }
 
-    /** The state the config's hold asks for, or null. A hold starting or ending switches the screen even if the decision stays. */
+    /**
+     * The state the config's hold asks for, or null. `schedule` is null while not following it,
+     * so a hold until the schedule switches then lasts until it's released.
+     */
     private Boolean held(JSONObject screen, JSONObject schedule) {
         JSONObject h = screen == null ? null : screen.optJSONObject("hold");
         String before = holdId;
@@ -126,26 +90,21 @@ final class Screen {
         }
         if (holdId == null ? before != null : !holdId.equals(before)) {
             Log.i(AgentService.TAG, holdId != null ? "applying hold " + holdId : "hold " + before + " no longer applies");
-            lastWanted = null;
-            // A touch from before doesn't outlast the owner's new choice.
-            if (holdId != null) touchUntil = 0;
+            rules.holdChanged(holdId != null);
         }
         return held;
     }
 
-    /** Sets the config's brightness (1-100 %) when it changes and at start; leaves the frame's own alone when there's none. */
+    /** Sets the config's brightness (1-100 %, or automatic for none) at start and when it or its seq changes. */
     private void brightness(JSONObject screen, long now) {
-        int percent = screen == null || screen.isNull("brightness") ? 0 : Math.max(1, Math.min(100, screen.optInt("brightness")));
-        if (percent == brightness || now < brightnessRetryAt) return;
-        if (percent == 0) {
-            brightness = 0;
-            return;
-        }
-        int value = Math.round(percent * 255 / 100f);
-        // Automatic brightness off first, or it changes the value again.
-        if (Root.run("settings put system screen_brightness_mode 0 && settings put system screen_brightness " + value) != null) {
-            Log.i(AgentService.TAG, "brightness set to " + percent + "% (" + value + ")");
-            brightness = percent;
+        // No config yet: leave the frame's brightness alone.
+        if (screen == null || now < brightnessRetryAt) return;
+        int percent = screen.isNull("brightness") ? 0 : Math.max(1, Math.min(100, screen.optInt("brightness")));
+        long seq = screen.optLong("brightness_seq", 0);
+        if (!rules.brightnessDue(percent, seq)) return;
+        if (Root.run(ScreenRules.brightnessCommand(percent)) != null) {
+            Log.i(AgentService.TAG, "brightness set to " + (percent == 0 ? "automatic" : percent + "%") + " (seq " + seq + ")");
+            rules.brightnessApplied(percent, seq);
             brightnessRetryAt = 0;
         } else {
             brightnessRetryAt = now + BRIGHTNESS_RETRY_MS;

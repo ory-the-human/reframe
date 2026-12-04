@@ -124,7 +124,8 @@ FRAME_SETTINGS = (
     Setting("screen_dark_lux", "Dark is below", "number", "5", "Screen", "kiosk", range=(0, 1000), unit="lux"),
     Setting("screen_dark_seconds", "Dark for at least", "number", "30", "Screen", "kiosk", range=(5, 3600), unit="seconds"),
     Setting("screen_brightness", "Brightness", "number", "", "Screen", "kiosk", range=(1, 100), unit="%",
-            hint="Leave empty to keep the frame's own brightness. From agent 0.5.0", placeholder="Frame's own"),
+            hint="Leave empty for automatic brightness, which follows the room's light. From agent 0.5.0",
+            placeholder="Automatic"),
 )
 FRAME_SETTING = {s.key: s for s in FRAME_SETTINGS}
 

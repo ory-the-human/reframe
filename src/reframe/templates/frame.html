@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import group, row, thumb, header, buttons, button, dialog, toggle, text_row, settings_groups %}
-{% from "_health.html" import health_rows %}
+{% from "_health.html" import health_rows, screen_rows %}
 {% block heading %}{{ frame.name }}{% endblock %}
 {% block content %}
 {% set f, h, here = frame, view.health, url_for('frame_edit', frame_id=frame.id) %}
@@ -27,7 +27,12 @@
   {% endfor %}
 {% endcall %}
 
-{{ settings_groups(settings, values, here) }}
+{% set before = {} %}
+{% if f.is_kiosk and view.screen %}
+{% set rows %}{{ screen_rows(h, view.screen, url_for('frame_screen', frame_id=f.id), url_for('frame_screen_follow', frame_id=f.id)) }}{% endset %}
+{% set _ = before.update({"Screen": rows}) %}
+{% endif %}
+{{ settings_groups(settings, values, here, before) }}
 
 {% if f.kind == "web" %}
 {% call group("Slideshow link", footer="The link works as this screen's password, so share it only with the screen. To change a setting on that screen only, add it to the link, like ?interval=10.") %}
@@ -119,7 +124,7 @@
 
 {% if f.is_kiosk %}
 {% call group("Health") %}
-  {{ health_rows(h, view.screen, url_for('frame_screen', frame_id=f.id)) }}
+  {{ health_rows(h, screen_elsewhere=view.screen is not none) }}
   {% call row("Screenshot", "Requested, waiting for the frame" if screenshot.requested else ("Taken " ~ clock(screenshot.at) if screenshot.at else "Arrives within a minute; black while the screen is off")) %}
     {{ button("Take screenshot", action=url_for('frame_screenshot', frame_id=f.id)) }}
   {% endcall %}

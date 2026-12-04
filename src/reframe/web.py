@@ -1058,7 +1058,7 @@ def frame_reboot(frame_id: str):
 
 @app.post("/frames/<frame_id>/screen")
 def frame_screen(frame_id: str):
-    """Turn the screen on or off by hand until the schedule changes, or go back to the schedule."""
+    """Turn the screen on or off until the schedule switches, or go back to the schedule."""
     cfg = config.load()
     frame = _find_frame(cfg, frame_id)
     to = request.form.get("to")
@@ -1069,6 +1069,21 @@ def frame_screen(frame_id: str):
             agent.clear_hold(cfg, frame)
         else:
             abort(400)
+    except frames.FrameError as e:
+        flash(str(e), "error")
+    return redirect(url_for("frame_edit", frame_id=frame_id))
+
+
+@app.post("/frames/<frame_id>/screen/schedule")
+def frame_screen_follow(frame_id: str):
+    """The Follow schedule switch: as PUT /api/v1/frames/<id>/screen/schedule."""
+    cfg = config.load()
+    frame = _find_frame(cfg, frame_id)
+    follow = request.form.getlist("follow")
+    if not follow or follow[-1] not in ("yes", "no"):
+        abort(400)
+    try:
+        agent.set_follow_schedule(cfg, frame, follow[-1] == "yes")
     except frames.FrameError as e:
         flash(str(e), "error")
     return redirect(url_for("frame_edit", frame_id=frame_id))

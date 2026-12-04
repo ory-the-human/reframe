@@ -109,10 +109,10 @@
 {% endif %}
 {%- endmacro %}
 
-{# The settings as groups (Slideshow, Videos, Screen), each a form that applies on change. #}
-{% macro settings_groups(settings, values, action) -%}
+{# The settings as groups (Slideshow, Videos, Screen), each a form that applies on change; `before` puts rows above a group's. #}
+{% macro settings_groups(settings, values, action, before={}) -%}
 {% for name in settings | map(attribute="group") | unique %}
-{% call group(name) %}<form method="post" action="{{ action }}" data-auto>
+{% call group(name) %}{{ before.get(name, "") }}<form method="post" action="{{ action }}" data-auto>
   {%- for s in settings if s.group == name %}{{ setting_row(s, values[s.key]) }}{% endfor -%}
 </form>{% endcall %}
 {% endfor %}
