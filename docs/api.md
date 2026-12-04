@@ -143,7 +143,8 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
     "foreground": "…", "adb": "off", "fixes": [{"at": 1764600000, "what": "restarted the kiosk"}]
   },
   "screen": {"on": false, "why": "hold", "text": "Off: held by hand until the schedule changes",
-             "hold": {"id": "h-5f2a9c", "on": false, "until": null}, "hand_control": true},
+             "hold": {"id": "h-5f2a9c", "on": false, "until": null}, "hold_pending": false,
+             "brightness": 30, "lux": 120.0, "hand_control": true},
   "slideshow": {"control": true, "paused": false,
                 "showing": {"id": "AF1Qip….1280.jpg", "kind": "photo", "since": 1764700080, "url": "/api/v1/frames/f-3a9c01/showing"}},
   "screenshot": {"at": 1764690000.0, "requested": false},
@@ -173,6 +174,13 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
   - `text`: the same in a sentence, as the frame's page shows it.
   - `hold`: the screen held on or off by hand (below), or null. `until` is a Unix
     time, or null for "until the schedule next changes".
+  - `hold_pending`: true while the frame hasn't reported the current hold yet, which
+    is usually a few seconds. Meanwhile `on` is still the frame's old state.
+  - `brightness`: the screen's brightness as the frame last reported it, 0–100 %, or
+    null before it does. It's what the frame has, whether reframe set it (the
+    `screen_brightness` setting) or someone changed it on the frame.
+  - `lux`: the light in the room as the frame last reported it, or null for frames
+    without a light sensor.
   - `hand_control`: whether the screen can be held on or off: from agent 0.5.0.
 - `slideshow`: the slideshow on a kiosk frame.
   - `control`: whether it can be paused and moved (below): kiosk frames from agent
@@ -302,6 +310,14 @@ also stops the slideshow, separately: playing doesn't turn the screen on (see `P
 `{"every": true}` shows every album. `{"every": false}` lists every current album,
 so later ones aren't added. As in the web UI, hiding a frame's only album gives a
 409, as does turning albums off while the source can't be asked. Returns the frame.
+
+### `PUT /api/v1/frames/<id>/albums`
+
+Sets the frame's whole album list in one change: `{"albums": ["<album id>", …]}`
+shows exactly those, in that order, and `{"every": true}` shows every album. Albums
+new to the frame are copied to it in a minute or two. 400 for an empty list, 404 for
+an album the frame can't pick, and 409 when the list has an album reframe can't check
+because the photo source couldn't be asked. Returns the frame.
 
 ### `POST /api/v1/frames`
 

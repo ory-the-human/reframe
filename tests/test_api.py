@@ -142,6 +142,23 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(self.post(f"/frames/{frame.id}/albums", {"every": True}).json["every_album"], True)
         self.assertEqual(list(web._pending), [None])
 
+    def test_a_frames_albums_are_set_in_one_call(self):
+        frame = registry.add(self.cfg, "f", "web")
+        put = lambda body: self.client.put(f"/api/v1/frames/{frame.id}/albums", json=body)
+        web._pending.clear()
+        reply = put({"albums": [self.b["id"], self.a["id"], self.b["id"]]})
+        self.assertEqual(reply.json["albums"], [self.b, self.a])
+        self.assertEqual(set(web._pending), {self.a["id"], self.b["id"]})
+        web._pending.clear()
+        self.assertEqual(put({"albums": [self.a["id"]]}).json["albums"], [self.a])
+        self.assertEqual(list(web._pending), [])  # nothing new to copy
+        self.assert_error(put({"albums": []}), 400, "bad_request")
+        self.assert_error(put({"albums": [self.a["id"]], "every": True}), 400, "bad_request")
+        self.assert_error(put({"albums": ["nope"]}), 404, "not_found")
+        self.assertEqual(self.saved(frame).albums, [self.a])
+        self.assertTrue(put({"every": True}).json["every_album"])
+        self.assertEqual(list(web._pending), [None])
+
     def test_adding_frames(self):
         reply = self.post("/frames", {"kind": "web", "name": "Hall"})
         self.assertEqual(reply.status_code, 201)

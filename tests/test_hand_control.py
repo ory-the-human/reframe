@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from reframe import agent, config, sync, web
+from reframe import api, agent, config, sync, web
 from reframe.frames import registry
 from test_sync import FakeSource
 
@@ -50,6 +50,15 @@ class HandControlTest(unittest.TestCase):
         return self.client.get("/agent/v1/config", headers={"Authorization": "Bearer " + frame.agent_key}).get_json()
 
     # Brightness
+
+    def test_the_view_has_the_reported_brightness_as_a_percent_and_the_light(self):
+        self.assertIsNone(api._screen_view(self.cfg, self.fresh(), agent.health(self.cfg, self.fresh()))["brightness"])
+        self.report(screen={"on": True, "brightness": 77, "lux": 12.5})
+        view = api._screen_view(self.cfg, self.fresh(), agent.health(self.cfg, self.fresh()))
+        self.assertEqual((view["brightness"], view["lux"]), (30, 12.5))  # 30 % was sent as 77
+        self.report(screen={"on": True, "brightness": "x", "lux": True})
+        view = api._screen_view(self.cfg, self.fresh(), agent.health(self.cfg, self.fresh()))
+        self.assertEqual((view["brightness"], view["lux"]), (None, None))
 
     def test_brightness_is_null_by_default_and_a_percentage_when_set(self):
         self.assertIsNone(self.config()["screen"]["brightness"])
@@ -169,14 +178,18 @@ class HandControlTest(unittest.TestCase):
         r = self.client.put(path, json={"on": False, "until": None})
         self.assertEqual((r.status_code, r.json["error"]["code"]), (409, "agent_too_old"))
         view = self.client.get(f"/api/v1/frames/{self.frame.id}").json["screen"]
-        self.assertEqual(view, {"on": True, "why": "schedule", "text": "On: schedule", "hold": None, "hand_control": False})
+        self.assertEqual(view, {"on": True, "why": "schedule", "text": "On: schedule", "hold": None,
+                                "hold_pending": False, "brightness": None, "lux": None, "hand_control": False})
         self.report(screen={"on": True, "why": "schedule"})
         until = int(time.time()) + 3600
         r = self.client.put(path, json={"on": False, "until": until})
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         self.assertEqual((r.json["screen"]["hold"]["on"], r.json["screen"]["hold"]["until"]), (False, until))
         self.assertTrue(r.json["screen"]["hand_control"])
+        self.assertTrue(r.json["screen"]["hold_pending"])  # the frame hasn't reported it yet
         self.assertEqual(self.fresh().hold, r.json["screen"]["hold"])
+        self.report(screen={"on": False, "why": "hold", "hold": self.fresh().hold["id"]})
+        self.assertFalse(self.client.get(f"/api/v1/frames/{self.frame.id}").json["screen"]["hold_pending"])
         for bad in ({"on": "off"}, {"on": False, "until": "soon"}, {"on": False, "until": True}, {"on": False, "colour": 1}):
             self.assertEqual(self.client.put(path, json=bad).status_code, 400, bad)
         self.assertEqual(self.client.put(path, json={"on": True, "until": 5}).json["error"]["code"], "invalid")
