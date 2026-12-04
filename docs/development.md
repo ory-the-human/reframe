@@ -40,6 +40,12 @@ after it starts. Set `SYNC_MINUTES=0` to prevent that.
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
 ```
 
+## Changes to main
+
+main only changes through pull requests, and they're squash-merged. Nobody can push
+to it directly, admins included. The `Tests` workflow runs the tests on every PR, and
+a PR can't merge until they pass.
+
 ## Adding a source or a frame type
 
 - Source: implement `Source` from `src/reframe/sources/base.py` and register it
@@ -57,11 +63,10 @@ APK's path. Agent releases are built by the `Agent release` workflow from
 
 ## Releasing the server
 
-Set `version` in `pyproject.toml`, merge it, and push the tag `v<version>`. The
+In a PR, set `version` in `pyproject.toml`, `version` in `deploy/nixos/reframe.nix` and the image tag in the README. Merge it, then push the tag `v<version>` from main. The
 `Server release` workflow publishes `ghcr.io/ory-the-human/reframe:<version>`
 (and `:latest`) for amd64 and arm64, and a GitHub release `v<version>` with generated
-notes; servers find new versions through that release (their daily update check). Then update `version` in
-`deploy/nixos/reframe.nix` and the image tag in the README.
+notes; servers find new versions through that release (their daily update check).
 
 ## Ambient API limits
 
