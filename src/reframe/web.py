@@ -11,6 +11,7 @@ import hashlib
 import zlib
 import hmac
 import os
+import re
 import secrets
 import signal
 import sys
@@ -29,7 +30,7 @@ from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_te
 from markupsafe import Markup
 from PIL import Image, ImageOps
 
-from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, tokens, updates, video
+from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, tokens, updates, video, viewers
 from .frames import kiosk, profiles, registry
 from .frames import web as web_frame
 from .sources import local, share_link
@@ -40,8 +41,23 @@ from .store import read_json
 
 app = Flask(__name__)
 app.config.update(SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=timedelta(days=30))
+ENGINE_FILE = Path(__file__).parent / "static" / "slideshow-engine.js"
 # Open slideshows reload themselves when this differs from the version they were served.
-PAGE_VERSION = hashlib.sha256((Path(__file__).parent / "templates" / "slideshow.html").read_bytes()).hexdigest()[:12]
+PAGE_VERSION = hashlib.sha256((Path(__file__).parent / "templates" / "slideshow.html").read_bytes()
+                              + ENGINE_FILE.read_bytes()).hexdigest()[:12]
+
+
+def _engine_script() -> Markup:
+    """The slideshow engine as a classic script for the page: kiosk WebViews and the agent's
+    offline copy of the page get it inline, without its export."""
+    source = ENGINE_FILE.read_text(encoding="utf-8")
+    script = source.replace("\nexport { start };\n", "\n")
+    if script == source or "</script" in script.lower() or re.search(r"^\s*(export|import)\b", script, re.M):
+        raise RuntimeError("slideshow-engine.js can't be inlined into the page")
+    return Markup(script)
+
+
+ENGINE_SCRIPT = _engine_script()
 
 _login_lock = threading.Lock()
 _login: Optional[LoginFlow] = None
@@ -690,9 +706,9 @@ def test_list():
     return redirect(url_for("settings") + "#test")
 
 
-FRAME_KINDS = {"cozyla_adb": "Cozyla frame", "folder": "Folder", "web": "Browser slideshow"}
+FRAME_KINDS = {"cozyla_adb": "Cozyla frame", "folder": "Folder", "web": "Browser slideshow", "ha": "Home Assistant"}
 # The Add frame choices: "kiosk" adds a cozyla_adb frame and sets it up as a kiosk.
-ADD_KINDS = {"kiosk": "Cozyla frame", "web": "Browser slideshow", "folder": "Folder or mounted share"}
+ADD_KINDS = {"kiosk": "Cozyla frame", "web": "Browser slideshow", "ha": "Home Assistant", "folder": "Folder or mounted share"}
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 THUMB_DIRS = ("albums", "frames", "agents")
 
@@ -788,6 +804,10 @@ def _frame_status(frame: registry.FrameConfig, health: Optional[dict[str, Any]],
         if health["online"]:
             return "ok", "Online"
         return "off", f"Offline, seen {agent.duration(health['age'])} ago" if ago else "Offline"
+    if frame.kind == "ha":
+        # A card only plays while a dashboard shows it: not being shown is normal.
+        n = viewers.view(frame.id)["count"]
+        return ("ok", f"Showing on {n} screen{'s' * (n != 1)}") if n else ("off", "Not on screen")
     return ("ok", "Synced") if synced else ("off", "Not synced yet")
 
 
@@ -809,11 +829,12 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "synced": synced,
         "count": count,
         "thumb": _thumb_url(cfg, shot if shot.exists() else own) or cover,
-        "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow else None,
+        "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow and frame.key else None,
         "check": _frame_checks.get(frame.id),
         "health": health,
         "screen": agent.screen(cfg, frame, health),
         "slideshow": agent.slideshow(cfg, frame),
+        "viewers": viewers.view(frame.id) if frame.kind == "ha" else None,
     }
 
 
@@ -932,13 +953,29 @@ def _new_frame(choice: str) -> registry.FrameConfig:
     return registry.FrameConfig(id="", name="", kind="cozyla_adb" if choice == "kiosk" else choice)
 
 
+def _albums_by_id(cfg: config.Config, frame: Optional[registry.FrameConfig], ids: list[str]) -> list[dict[str, str]]:
+    """The albums `ids` name, as a frame keeps them. 404 for one the frame can't pick;
+    FrameError if the source can't be asked."""
+    offered, error = _album_choices(cfg, frame)
+    choices = {a["id"]: a for a in offered}
+    unknown = [i for i in ids if i not in choices]
+    if unknown and error:
+        raise frames.FrameError(f"Couldn't load albums from the source: {error}")
+    if unknown:
+        abort(404, f"no album {unknown[0]!r}")
+    return [choices[i] for i in dict.fromkeys(ids)]
+
+
 def _add_frame(cfg: config.Config, frame: registry.FrameConfig, choice: str) -> registry.FrameConfig:
     """Saves a new frame; a Cozyla frame then starts its kiosk setup. Raises FrameError."""
     if choice == "kiosk":
         _public_base(cfg)
-    added = registry.add(cfg, frame.name, frame.kind, address=frame.address, folder=frame.folder)
+    added = registry.add(cfg, frame.name, frame.kind, address=frame.address, folder=frame.folder, albums=frame.albums)
     if choice == "kiosk":
         _start_kiosk_job(cfg, added, deprovisioning=False)
+    else:
+        for album_id in [a["id"] for a in added.albums] or [None]:
+            _schedule(album_id)
     return added
 
 
@@ -950,16 +987,23 @@ def frame_new():
     frame = _new_frame(choice)
     if request.method == "POST":
         try:
+            album = request.form.get("album", "") if choice == "ha" else ""
+            frame.albums = _albums_by_id(cfg, None, [album]) if album else []
             added = _add_frame(cfg, _frame_from_form(cfg, frame), choice)
         except frames.FrameError as e:
             flash(str(e), "error")
         else:
             if choice == "kiosk":
                 flash(f"Added {added.name}. Setting it up as a kiosk…", "ok")
+            elif choice == "ha":
+                flash(f"Added {added.name}. Add a reframe frame card to a Home Assistant dashboard to show it.", "ok")
             else:
                 flash(f"Added {added.name}. It shows every album; pick some below to show only those.", "ok")
             return redirect(url_for("frame_edit", frame_id=added.id))
-    return render_template("frame_new.html", frame=frame, choice=choice, kinds=ADD_KINDS)
+    albums = _album_choices(cfg, None)[0] if choice == "ha" else []
+    return render_template("frame_new.html", frame=frame, choice=choice, kinds=ADD_KINDS,
+                           albums={"": "Every album", **{a["id"]: a["name"] for a in albums}},
+                           album=request.form.get("album", ""))
 
 
 def _find_frame(cfg: config.Config, frame_id: str) -> registry.FrameConfig:
@@ -1024,6 +1068,7 @@ def frame_albums(frame_id: str):
 def _remove_frame(cfg: config.Config, frame_id: str) -> None:
     registry.remove(cfg, frame_id)
     _frame_checks.pop(frame_id, None)
+    viewers.forget(frame_id)
 
 
 @app.post("/frames/<frame_id>/delete")
@@ -1240,10 +1285,14 @@ def _web_frame(key: str) -> tuple[config.Config, registry.FrameConfig]:
     return cfg, frame
 
 
+def _slideshow_page(key: str) -> str:
+    return render_template("slideshow.html", key=key, page_version=PAGE_VERSION, engine=ENGINE_SCRIPT)
+
+
 @app.get("/show/<key>")
 def slideshow(key: str):
     _web_frame(key)
-    return render_template("slideshow.html", key=key, page_version=PAGE_VERSION)
+    return _slideshow_page(key)
 
 
 @app.get("/show/<key>/playlist")
@@ -1314,7 +1363,7 @@ def agent_report():
 def agent_slideshow():
     # The agent keeps a copy of this and the files, and serves the slideshow on the frame.
     cfg, frame = _agent_frame()
-    return {**_playlist(cfg, frame), "page": render_template("slideshow.html", key=frame.key, page_version=PAGE_VERSION)}
+    return {**_playlist(cfg, frame), "page": _slideshow_page(frame.key)}
 
 
 @app.get("/agent/v1/media/<name>")

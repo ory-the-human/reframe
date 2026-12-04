@@ -5,7 +5,7 @@
 {% block content %}
 {% set f, h, here = frame, view.health, url_for('frame_edit', frame_id=frame.id) %}
 
-{% set detail = ("agent " ~ h.agent_version) if h and h.agent_version else (f.target if f.kind != "web" else none) %}
+{% set detail = ("agent " ~ h.agent_version) if h and h.agent_version else (f.target if f.kind not in ("web", "ha") else none) %}
 {% set tone, state = view.status %}
 {% set state = state ~ (", screen " ~ ("on" if h.screen.on else "off") if h and h.online and h.screen else "") %}
 {% set picture = thumb("frame", f.id, view.thumb, "l") %}
@@ -43,6 +43,16 @@
 {% call dialog("link", "Slideshow link") %}
   <p><code>{{ view.slideshow_url }}</code></p>
   <div class="qr">{{ qr_svg(view.slideshow_url) }}</div>
+{% endcall %}
+{% elif f.kind == "ha" %}
+{% set v, ss = view.viewers, view.slideshow %}
+{% set tone, state = view.status %}
+{% call group("Home Assistant", footer="To show it, edit a dashboard in Home Assistant, choose Add card, then reframe frame, and pick " ~ f.name ~ ". The card comes with the reframe integration. Each dashboard that shows the card plays its own slideshow, with the settings and albums set here.") %}
+  {{ row("On dashboards", ("Last seen " ~ clock(v.last_seen)) if v.last_seen else "No dashboard has shown it yet", value=state, tone=tone) }}
+  {% if ss.showing %}
+  {{ row("Now showing", ("A video" if ss.showing.kind == "video" else "A photo") ~ (", since " ~ clock(ss.showing.since) if ss.showing.since else ""),
+         thumb=thumb("frame", f.id, url_for('frame_showing_jpg', frame_id=f.id, t=ss.showing.since), "m")) }}
+  {% endif %}
 {% endcall %}
 {% else %}
 {% set first_time = f.kind == "cozyla_adb" and not f.kiosk and "The first connection shows an \"Allow USB debugging?\" prompt on the frame. Tick \"Always allow\", then check again." %}
@@ -136,7 +146,7 @@
 
 {% call buttons() %}
   {{ button("Remove frame…", action=url_for('frame_delete', frame_id=f.id), style="danger",
-            confirm="Remove " ~ f.name ~ "?" ~ (" Its slideshow link stops working and its copies of the photos are deleted." if f.kind == "web" else "")) }}
+            confirm="Remove " ~ f.name ~ "?" ~ (" Its slideshow link stops working and its copies of the photos are deleted." if f.kind == "web" else (" Dashboards showing it stop, and its copies of the photos are deleted." if f.kind == "ha" else ""))) }}
 {% endcall %}
 
 {% if kiosk_job %}

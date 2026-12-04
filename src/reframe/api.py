@@ -10,10 +10,10 @@ import os
 import time
 from typing import Any, Optional
 
-from flask import Blueprint, Response, request, send_file, url_for
+from flask import Blueprint, Response, request, send_file, send_from_directory, url_for
 from werkzeug.exceptions import HTTPException
 
-from . import agent, config, discovery, frames, sync, updates, web
+from . import agent, config, discovery, frames, sync, updates, viewers, web
 from .frames import kiosk, registry
 from .sources import local
 
@@ -90,6 +90,27 @@ def _find(cfg: config.Config, frame_id: str) -> registry.FrameConfig:
         return registry.find(frames.load_all(cfg), frame_id)
     except frames.FrameError:
         raise ApiError(404, f"No frame {frame_id!r}") from None
+
+
+def _slideshow_frame(cfg: config.Config, frame_id: str) -> registry.FrameConfig:
+    frame = _find(cfg, frame_id)
+    if not frame.shows_slideshow:
+        raise ApiError(409, f"{frame.name} doesn't show a slideshow: its photos are copied onto it", "no_slideshow")
+    return frame
+
+
+def _album_ids(body: dict[str, Any]) -> list[str]:
+    ids = body.get("albums")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        raise ApiError(400, "Give {\"albums\": [album id, …]} with at least one album, or {\"every\": true}")
+    return ids
+
+
+def _albums_by_id(cfg: config.Config, frame: Optional[registry.FrameConfig], ids: list[str]) -> list[dict[str, str]]:
+    try:
+        return web._albums_by_id(cfg, frame, ids)
+    except frames.FrameError as e:
+        raise ApiError(409, str(e)) from None
 
 
 def _agent_frame(cfg: config.Config, frame_id: str) -> registry.FrameConfig:
@@ -174,7 +195,8 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "slideshow": _slideshow_view(cfg, frame),
         "screenshot": agent.screenshot(cfg, frame) if frame.agent_key else None,
         "reboot_requested": bool(frame.agent_key) and agent.requested(cfg, frame, "reboot"),
-        "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow else None,
+        "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow and frame.key else None,
+        "viewers": _viewers_view(frame),
         "check": web._frame_checks.get(frame.id),
         "kiosk_job": _job(web._kiosk_jobs.get(frame.id)),
     }
@@ -185,6 +207,13 @@ def _screen_view(cfg: config.Config, frame: registry.FrameConfig, health: Option
     return screen and {k: screen[k] for k in ("on", "why", "text", "hold", "hold_pending", "follow_schedule",
                                            "brightness_auto", "brightness_setting_auto", "brightness", "lux",
                                            "hand_control")}
+
+
+def _viewers_view(frame: registry.FrameConfig) -> Optional[dict[str, Any]]:
+    if frame.kind != "ha":
+        return None
+    seen = viewers.view(frame.id)
+    return {"count": seen["count"], "last_seen": seen["last_seen"]}
 
 
 def _slideshow_view(cfg: config.Config, frame: registry.FrameConfig) -> dict[str, Any]:
@@ -290,6 +319,20 @@ def showing_jpg(frame_id: str):
     return send_file(path, mimetype="image/jpeg", max_age=0)
 
 
+@bp.get("/frames/<frame_id>/playlist")
+def playlist(frame_id: str):
+    """What the slideshow page gets from /show/<key>/playlist, for a slideshow drawn elsewhere."""
+    cfg = config.load()
+    return web._playlist(cfg, _slideshow_frame(cfg, frame_id))
+
+
+@bp.get("/frames/<frame_id>/media/<name>")
+def media(frame_id: str, name: str):
+    cfg = config.load()
+    frame = _slideshow_frame(cfg, frame_id)
+    return send_from_directory(registry.web_media_dir(cfg.data_dir, frame.id), name, max_age=86400)
+
+
 @bp.get("/frames/<frame_id>/kiosk")
 def kiosk_status(frame_id: str):
     cfg = config.load()
@@ -303,11 +346,13 @@ def kiosk_status(frame_id: str):
 @bp.post("/frames")
 def frame_add():
     cfg = config.load()
-    body = _body("kind", "name", "address", "folder")
+    body = _body("kind", "name", "address", "folder", "albums")
     choice = _text(body, "kind")
     if choice not in web.ADD_KINDS:
         raise ApiError(400, f"kind: choose one of {', '.join(web.ADD_KINDS)}")
     frame = web._change_frame(cfg, web._new_frame(choice), {k: _text(body, k) for k in ("name", "address", "folder")}, dict)
+    if "albums" in body:
+        frame.albums = _albums_by_id(cfg, None, _album_ids(body))
     added = web._add_frame(cfg, frame, choice)
     return _one_frame(cfg, added.id), 201, {"Location": url_for("api.frame_get", frame_id=added.id)}
 
@@ -369,22 +414,34 @@ def frame_albums_set(frame_id: str):
         frame.albums = []
         web._schedule(None)
     else:
-        ids = body.get("albums")
-        if "every" in body or not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+        if "every" in body:
             raise ApiError(400, "Give {\"albums\": [album id, …]} with at least one album, or {\"every\": true}")
-        offered, error = web._album_choices(cfg, frame)
-        choices = {a["id"]: a for a in offered}
-        unknown = [i for i in ids if i not in choices]
-        if unknown and error:
-            raise ApiError(409, f"Couldn't load albums from the source: {error}")
-        if unknown:
-            raise ApiError(404, f"no album {unknown[0]!r}")
-        added = [i for i in dict.fromkeys(ids) if i not in frame.album_ids]
-        frame.albums = [choices[i] for i in dict.fromkeys(ids)]
-        for album_id in added:
-            web._schedule(album_id)
+        albums = _albums_by_id(cfg, frame, _album_ids(body))
+        for album in albums:
+            if album["id"] not in frame.album_ids:
+                web._schedule(album["id"])
+        frame.albums = albums
     registry.update(cfg, frame)
     return _one_frame(cfg, frame.id)
+
+
+@bp.post("/frames/<frame_id>/viewers")
+def viewer_check_in(frame_id: str):
+    """A Home Assistant card showing the frame checks in, with what it shows."""
+    cfg = config.load()
+    frame = _find(cfg, frame_id)
+    if frame.kind != "ha":
+        raise ApiError(409, f"{frame.name} isn't a Home Assistant frame", "not_ha")
+    body = _body("viewer", "showing")
+    viewer = body.get("viewer")
+    if not isinstance(viewer, str) or not viewers.VIEWER_ID.fullmatch(viewer):
+        raise ApiError(400, "viewer: 1 to 64 letters, digits, - or _")
+    try:
+        showing = viewers.check_showing(body.get("showing"))
+    except ValueError as e:
+        raise ApiError(400, str(e)) from None
+    viewers.check_in(frame.id, viewer, showing)
+    return "", 204
 
 
 @bp.post("/frames/<frame_id>/screenshot")

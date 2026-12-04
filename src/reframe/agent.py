@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from . import updates
+from . import updates, viewers
 from .config import Config
 from .config import load as load_config
 from .frames import FrameError, profiles, registry
@@ -384,7 +384,10 @@ def showing(cfg: Config, frame: registry.FrameConfig) -> Optional[dict[str, Any]
 
 
 def slideshow(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
-    """The slideshow's state for the pages and the API; only kiosks whose agent takes control have one."""
+    """The slideshow's state for the pages and the API; only kiosks whose agent takes control have one.
+    A Home Assistant frame shows what its most recent dashboard card reported."""
+    if frame.kind == "ha":
+        return {"control": False, "paused": False, "showing": viewers.view(frame.id)["showing"]}
     control = slideshow_control(cfg, frame)
     return {"control": control, "paused": control and frame.paused, "showing": showing(cfg, frame) if control else None}
 

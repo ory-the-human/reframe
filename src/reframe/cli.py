@@ -222,7 +222,8 @@ def _show_frame(cfg: config.Config, f: registry.FrameConfig) -> None:
         for flag, value in effective.items():
             own = " (this frame)" if f.display.get(f"display_{flag}") else ""
             print(f"{flag:>12}: {('yes' if value else 'no') if isinstance(value, bool) else value}{own}")
-        print(f"{'slideshow':>12}: {_slideshow_link(cfg, f)}")
+        if f.key:
+            print(f"{'slideshow':>12}: {_slideshow_link(cfg, f)}")
     if f.is_kiosk:
         screen = frames.screen_for(cfg, f)
         schedule = screen["schedule"]

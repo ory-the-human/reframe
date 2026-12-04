@@ -52,7 +52,7 @@ def build(cfg: Config, frame: FrameConfig) -> Frame:
         adapter = CozylaAdbFrame(frame.address)
     elif frame.kind == "folder":
         adapter = FolderFrame(frame.folder)
-    elif frame.kind == "web":
+    elif frame.kind in ("web", "ha"):
         adapter = WebFrame(web_media_dir(cfg.data_dir, frame.id))
     else:
         raise FrameError(f"unknown frame type {frame.kind!r}; choose one of {', '.join(KINDS)}")

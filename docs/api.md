@@ -152,19 +152,23 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
   "screenshot": {"at": 1764690000.0, "requested": false},
   "reboot_requested": false,
   "slideshow_url": "http://192.168.1.10:1992/show/…",
+  "viewers": null,
   "check": null,
   "kiosk_job": null
 }
 ```
 
-- `kind`: `cozyla_adb`, `web` (browser slideshow) or `folder`. `kiosk` is true once a
-  Cozyla frame is set up as a kiosk; `needs_kiosk` until then.
+- `kind`: `cozyla_adb`, `web` (browser slideshow), `ha` (a Home Assistant dashboard
+  card, below) or `folder`. `kiosk` is true once a Cozyla frame is set up as a kiosk;
+  `needs_kiosk` until then.
 - `albums`: the albums the frame shows. Empty, with `every_album` true, means every album.
 - `settings`: the current value of each setting that applies to this frame, as
   strings (see `/frame-settings`). `own_settings`: the ones the frame sets itself;
   the others follow the server's defaults.
 - `status`: what the frame's card in the web UI shows. `state` is `ok`, `warn`,
-  `error` or `off`.
+  `error` or `off`. A Home Assistant frame is `ok` with `Showing on 2 screens` (or
+  `1 screen`) while cards show it, and otherwise `off` with `Not on screen`: never a
+  problem by itself. Sync problems show as on other frames.
 - `photos`: files on the frame after the last sync.
 - `last_sync`: this frame's part of the last full sync, or null.
 - `agent`: the kiosk agent's last report, or null for frames without an agent or
@@ -219,6 +223,11 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
     the screen is off or the frame is offline; check `screen` and `agent.online`.
     Frames report a new photo with their once-a-minute report, so it can be up to a
     minute behind the screen; after a next or previous it's there within seconds.
+  A Home Assistant frame has no control either; its `showing` is what the card that
+  checked in last shows (below), or null when no card has in the last 3 minutes.
+- `viewers`: on Home Assistant frames, `{"count": 2, "last_seen": 1764700100}`: the
+  cards that checked in during the last 3 minutes, and the last check-in (a Unix time,
+  null before any since the server started). Null on other frames.
 - `screenshot`: when the last screenshot arrived, and whether one has been asked
   for. Null for frames without an agent.
 - `check`: the result of the last connection check since the server started.
@@ -267,6 +276,32 @@ too. It has an `ETag`: send it back as `If-None-Match` to get a bare `304` while
 image is the same. 404 when nothing is known (`slideshow.showing` is null), or the file
 is no longer on the frame. The URL stays the same; poll it when `showing.id` or
 `showing.since` changes.
+
+### `GET /api/v1/frames/<id>/playlist`
+
+What the slideshow page gets: `{"display": {…}, "page_version": "…", "items": [{"name",
+"type", "taken"}, …]}` (kiosk frames may also have `update`), for a slideshow drawn
+somewhere else, like the Home Assistant card. `display` holds the slideshow settings by
+name (`interval`, `layout`, `orientation`, `shuffle`, `fill`, `date`, `sound`,
+`volume`); `type` is `image` or `video`; `taken` is the date taken, or null. A new
+`page_version` means a new slideshow engine (below). Browser, Home Assistant and kiosk
+frames; 409 `no_slideshow` for the others. It has an `ETag` for `If-None-Match`.
+
+### `GET /api/v1/frames/<id>/media/<name>`
+
+One of the playlist's files. It takes `Range` requests (206 with `Content-Range`),
+which videos need, and has an `ETag` and `Last-Modified`. 404 for a file that isn't
+there (a sync may just have removed it), 409 `no_slideshow` as above.
+
+Both need the API token or the password like the rest of the API; the frame's
+slideshow key isn't used.
+
+### `GET /static/slideshow-engine.js`
+
+The slideshow engine, an ES module (`export { start }`), described in
+[slideshow-engine.md](slideshow-engine.md). Not under `/api/v1` and open without a
+password, like the web UI's other static files. Add `?v=<page_version>` from the
+playlist so a cache keeps one copy per engine version.
 
 ### `GET /api/v1/frames/<id>/kiosk`
 
@@ -372,8 +407,12 @@ because the photo source couldn't be asked. Returns the frame.
 ```
 
 `kind`: `kiosk` (a Cozyla frame, set up as a kiosk straight away; needs `address`),
-`web` (a browser slideshow) or `folder` (needs `folder`). Returns 201 with the frame
-and a `Location` header. For a kiosk, the setup takes a minute or two; poll
+`web` (a browser slideshow), `ha` (a Home Assistant card) or `folder` (needs
+`folder`). `albums` (optional, any kind): `["<album id>", …]`, the albums it shows,
+checked as in `PUT …/albums` (400 for an empty list, 404 for an unknown album, 409
+when the source can't be asked), and nothing is added when they're wrong. Without it
+the frame shows every album. Its photos are copied in a minute or two. Returns 201
+with the frame and a `Location` header. For a kiosk, the setup takes a minute or two; poll
 `GET /api/v1/frames/<id>/kiosk` about once a second until `job.done`. If the setup
 fails, the frame stays added and can be set up again with `kiosk/provision`.
 
@@ -391,6 +430,20 @@ with the code `kiosk`.
 Set the frame up as a kiosk again (this also updates its kiosk settings), or restore
 it to how it was before. Cozyla frames only. Returns 202 with `{"job": …}`, the same
 job as `GET …/kiosk`. If a job is already running for the frame, you get that one.
+
+### `POST /api/v1/frames/<id>/viewers`
+
+```json
+{"viewer": "c-7f3a2b", "showing": {"id": "AF1Qip….1280.jpg", "kind": "photo", "since": 1764700080}}
+```
+
+A Home Assistant card checks in while it shows the frame: about once a minute, and
+when a new photo comes on screen (at most every 10 s). `viewer` is the card's own id,
+1 to 64 letters, digits, `-` or `_`; `showing` is what it shows (as in `slideshow.showing`,
+without `url`), or null. 204. A card counts in `viewers` for 3 minutes after its last
+check-in. The server keeps check-ins in memory, so after a restart a frame is "Not on
+screen" until its cards next check in. 409 `not_ha` for other frames, 400 for a bad
+body.
 
 ## Actions
 

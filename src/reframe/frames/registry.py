@@ -20,6 +20,7 @@ KINDS = {
     "cozyla_adb": "Cozyla frame (a kiosk, set up over adb)",
     "folder": "Folder or mounted share",
     "web": "Browser slideshow (any kiosk or web view)",
+    "ha": "Home Assistant (a dashboard card)",
 }
 
 
@@ -30,7 +31,7 @@ class FrameConfig:
     kind: str
     address: str = ""  # cozyla_adb: host:port
     folder: str = ""  # folder: path inside the container
-    key: str = ""  # web: the secret in the slideshow URL
+    key: str = ""  # web and kiosk frames: the secret in the slideshow URL
     # [{"id", "name"}]; empty means every album the source offers. Names are
     # kept for display so the dashboard needn't call the source.
     albums: list[dict[str, str]] = field(default_factory=list)
@@ -61,7 +62,7 @@ class FrameConfig:
 
     @property
     def shows_slideshow(self) -> bool:
-        return self.kind == "web" or self.is_kiosk
+        return self.kind in ("web", "ha") or self.is_kiosk
 
     @property
     def target(self) -> str:
@@ -69,6 +70,8 @@ class FrameConfig:
             return self.address
         if self.kind == "folder":
             return self.folder
+        if self.kind == "ha":
+            return "Home Assistant dashboard"
         return "browser slideshow"
 
     @property
