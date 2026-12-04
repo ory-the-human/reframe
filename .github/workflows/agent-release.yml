@@ -38,7 +38,7 @@ jobs:
         run: |
           V=${VERSION#agent-v}
           git config user.name 'github-actions[bot]'
-          git config user.email '41898+github-actions[bot]@users.noreply.github.com'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "agent-pin-$V"
           git commit -m "Pin agent release $V" src/reframe/frames/kiosk.py
           git push origin "agent-pin-$V"
