@@ -103,8 +103,8 @@
 {% if s.kind == "switch" %}{{ switch_row(s.label, s.key, value == "yes", s.hint) }}
 {% elif s.kind == "choice" %}{{ select_row(s.label, s.key, s.options, value, s.hint) }}
 {% elif s.kind == "number" %}{{ number_row(s.label, s.key, value, s.range[0], s.range[1], s.unit, s.hint, s.placeholder or ("" if s.default else "Auto")) }}
-{% else %}{% set times = value.split("-") if "-" in value else ["23:00", "07:00"] %}
-{{ switch_row(s.label, s.key, "-" in value, s.hint) }}
+{% else %}{% set times = value.split(" ")[-1].split("-") if "-" in value else ["23:00", "07:00"] %}
+{{ switch_row(s.label, s.key, "-" in value and not value.startswith("always"), s.hint) }}
 {% call row("Off from", tag="label") %}<input type="time" name="screen_off_at" value="{{ times[0] }}"><span class="unit">to</span><input type="time" name="screen_on_at" value="{{ times[1] }}">{% endcall %}
 {% endif %}
 {%- endmacro %}

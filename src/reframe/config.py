@@ -12,11 +12,16 @@ _YES_NO = {"yes": "On", "no": "Off"}
 
 def parse_schedule(value: str) -> Optional[tuple[str, str]]:
     """'23:00-07:00' -> ('23:00', '07:00'): the screen is off from the first to the second.
-    None for 'always' (always on) and anything that isn't a schedule."""
+    None for 'always' (always on), 'always 23:00-07:00' and anything that isn't a schedule."""
     off, _, on = value.partition("-")
     if _HHMM.fullmatch(off) and _HHMM.fullmatch(on) and off != on:
         return off, on
     return None
+
+
+def schedule_hours(value: str) -> Optional[tuple[str, str]]:
+    """The night's hours, also while it's off: 'always 23:00-07:00' keeps them for turning it back on."""
+    return parse_schedule(value.removeprefix("always ")) if value.startswith("always ") else parse_schedule(value)
 
 
 @dataclass(frozen=True)
@@ -49,8 +54,9 @@ class Setting:
         if not value:
             return None
         if self.kind == "schedule":
-            if value != "always" and not parse_schedule(value):
-                return f"{self.name}: give 'always' or the hours the screen is off, like 23:00-07:00."
+            if value != "always" and not schedule_hours(value):
+                return (f"{self.name}: give 'always' or the hours the screen is off, like 23:00-07:00 "
+                        "('always 23:00-07:00' is always on, keeping the hours).")
         elif self.kind == "number":
             low, high = self.range
             if not value.isdigit() or not low <= int(value) <= high:
@@ -80,7 +86,11 @@ class Setting:
         if not values:
             return None
         if self.kind == "schedule":
-            return f"{form.get('screen_off_at', '')}-{form.get('screen_on_at', '')}" if values[-1] == "yes" else "always"
+            hours = f"{form.get('screen_off_at', '')}-{form.get('screen_on_at', '')}"
+            if values[-1] == "yes":
+                return hours
+            # Off keeps the hours, so turning it back on brings them back.
+            return f"always {hours}" if parse_schedule(hours) else "always"
         # A switch posts a hidden "no" before its checkbox's "yes".
         return values[-1].strip()
 

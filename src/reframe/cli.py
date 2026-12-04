@@ -579,7 +579,7 @@ def main() -> None:
     albums.add_argument("--album", action="append", metavar="ID", help="album id to show (repeat); replaces the list")
     albums.add_argument("--all-albums", action="store_true", help="show every album")
     for s in config.FRAME_SETTINGS:
-        metavar = "HH:MM-HH:MM|always" if s.kind == "schedule" else ("|".join(s.choices) or "%d-%d" % s.range)
+        metavar = "HH:MM-HH:MM|always|'always HH:MM-HH:MM'" if s.kind == "schedule" else ("|".join(s.choices) or "%d-%d" % s.range)
         fp.add_argument(f"--{s.name.replace('_', '-')}", metavar=metavar, help=s.label.lower() + (" (kiosk)" if s.applies == "kiosk" else ""))
     p.set_defaults(func=cmd_frames)
 

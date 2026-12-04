@@ -213,8 +213,10 @@ What each setting is, to build controls from:
 ]}
 ```
 
-`kind` is `number`, `choice`, `switch` (`yes` or `no`) or `schedule` (`always`, or
-the hours the screen is off, like `23:00-07:00`). `applies` is `all`, `slideshow`
+`kind` is `number`, `choice`, `switch` (`yes` or `no`) or `schedule`: the hours the
+screen is off, like `23:00-07:00`, or `always` for always on. `always 23:00-07:00` is
+always on too, keeping the hours for when the night is turned back on; the frame page
+saves that when you turn the night off. `applies` is `all`, `slideshow`
 (browser and kiosk frames) or `kiosk`. `default` is the server's default.
 
 ### `GET /api/v1/albums`
