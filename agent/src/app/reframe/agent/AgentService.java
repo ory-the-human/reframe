@@ -87,6 +87,7 @@ public class AgentService extends Service {
         }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         screen = new Screen(power, prefs());
+        screen.resolver = getContentResolver();
         // First: at boot the kiosk is already waiting for the slideshow.
         mirror = new Mirror(this);
         localServer = new LocalServer(mirror, new Wifi(this), screen, slideshow);
@@ -350,14 +351,11 @@ public class AgentService extends Service {
     }
 
     private int brightness() {
-        return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1);
+        return screen.brightnessValue();
     }
 
-    /** "auto" or "fixed", as the frame has it now; null if unknown. */
     private String brightnessMode() {
-        int mode = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, -1);
-        return mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC ? "auto"
-                : mode == Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL ? "fixed" : null;
+        return screen.brightnessMode();
     }
 
     /** What the report says about the screen (apart from the light) and the slideshow, as one string to compare. */

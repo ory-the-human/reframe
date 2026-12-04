@@ -1,7 +1,9 @@
 package app.reframe.agent;
 
+import android.content.ContentResolver;
 import android.content.SharedPreferences;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -25,6 +27,11 @@ final class Screen {
     long luxAt;
     private long ownActionUntil;
     private long brightnessRetryAt;
+    static final long PANEL_BRIGHTNESS_MS = 2 * 60 * 1000;
+    // Set on the frame's own panel and not yet in the config: the config's older value waits.
+    private Integer panelBrightness;
+    private long panelBrightnessUntil;
+    ContentResolver resolver;
     volatile String why = "on";
     /** For the report: the hold being applied, and the config's hold if it has ended, or null. */
     volatile String holdId, holdEnded;
@@ -95,12 +102,42 @@ final class Screen {
         return held;
     }
 
+    /** The frame's brightness now, 0-255, or -1. */
+    int brightnessValue() {
+        return resolver == null ? -1 : Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, -1);
+    }
+
+    /** "auto" or "fixed", as the frame has it now; null if unknown. */
+    String brightnessMode() {
+        int mode = resolver == null ? -1 : Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1);
+        return mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC ? "auto"
+                : mode == Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL ? "fixed" : null;
+    }
+
+    /** From the frame's settings panel (1-100 %, 0 for automatic): applied now, and the server is told. */
+    synchronized boolean setBrightnessNow(int percent, long now) {
+        percent = Math.max(0, Math.min(100, percent));
+        if (Root.run(ScreenRules.brightnessCommand(percent)) == null) return false;
+        Log.i(AgentService.TAG, "brightness set on the frame to " + (percent == 0 ? "automatic" : percent + "%"));
+        panelBrightness = percent;
+        panelBrightnessUntil = now + PANEL_BRIGHTNESS_MS;
+        return true;
+    }
+
     /** Sets the config's brightness (1-100 %, or automatic for none) at start and when it or its seq changes. */
-    private void brightness(JSONObject screen, long now) {
+    private synchronized void brightness(JSONObject screen, long now) {
         // No config yet: leave the frame's brightness alone.
         if (screen == null || now < brightnessRetryAt) return;
         int percent = screen.isNull("brightness") ? 0 : Math.max(1, Math.min(100, screen.optInt("brightness")));
         long seq = screen.optLong("brightness_seq", 0);
+        if (panelBrightness != null && now < panelBrightnessUntil) {
+            // Until the server has the panel's value, don't put the old one back.
+            if (percent != panelBrightness) return;
+            rules.brightnessApplied(percent, seq);
+            panelBrightness = null;
+            return;
+        }
+        panelBrightness = null;
         if (!rules.brightnessDue(percent, seq)) return;
         if (Root.run(ScreenRules.brightnessCommand(percent)) != null) {
             Log.i(AgentService.TAG, "brightness set to " + (percent == 0 ? "automatic" : percent + "%") + " (seq " + seq + ")");
