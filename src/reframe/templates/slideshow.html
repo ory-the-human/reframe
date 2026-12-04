@@ -103,6 +103,7 @@
   var showing = null;    // {id, kind, since} of the slide on screen, for the agent
   var doneActions = [];  // ids of the agent's nexts and previouses already done
   var frameBrightness = null; // {auto, percent} from agents that set the brightness
+  var brightnessChangedAt = 0;
   var updateAt = null;   // the server's address, when the owner has an update to do there
 
   // Each screen can override the shared settings: ?interval=10&layout=pair&orientation=portrait&shuffle=no&fill=black&date=no
@@ -371,7 +372,11 @@
     if (!agentHere) return;
     fetch(base + "/screen", { method: "POST", cache: "no-store", body: JSON.stringify({ showing: showing, paused: paused }) })
       .then(function (r) { return r.json(); }).then(function (s) {
-        if (s.brightness) { frameBrightness = s.brightness; if (panel.style.display === "block") showBrightness(); }
+        // A reply sent before a change on the panel has the old value: wait for the frame to catch up.
+        if (s.brightness && Date.now() > brightnessChangedAt + 5000) {
+          frameBrightness = s.brightness;
+          if (panel.style.display === "block") showBrightness();
+        }
         if (typeof s.paused === "boolean" && s.paused !== paused) setPaused(s.paused);
         (s.actions || []).forEach(function (a) {
           if (doneActions.indexOf(a.id) >= 0) return;
@@ -495,13 +500,19 @@
   $("autobright").addEventListener("change", function () {
     var percent = parseInt($("brightness").value, 10);
     frameBrightness = { auto: this.checked, percent: percent };
+    brightnessChangedAt = Date.now();
     save({ brightness: this.checked ? null : percent });
   });
-  $("brightness").addEventListener("input", function () { brightnessMoving = true; $("autobright").checked = false; });
+  $("brightness").addEventListener("input", function () {
+    brightnessMoving = true;
+    brightnessChangedAt = Date.now();
+    $("autobright").checked = false;
+  });
   $("brightness").addEventListener("change", function () {
     brightnessMoving = false;
     var percent = parseInt(this.value, 10);
     frameBrightness = { auto: false, percent: percent };
+    brightnessChangedAt = Date.now();
     save({ brightness: percent });
   });
 

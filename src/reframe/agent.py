@@ -309,13 +309,13 @@ def clear_hold(cfg: Config, frame: registry.FrameConfig) -> None:
 
 
 def set_follow_schedule(cfg: Config, frame: registry.FrameConfig, follow: bool) -> None:
-    """Following, the night schedule and the dark room decide, at once: any hold goes.
-    Not following, the screen stays as it is until someone turns it on or off.
+    """Following, the night schedule and the dark room decide, at once. Not following, the
+    screen stays exactly as it is now until someone turns it on or off. Either way any hold
+    goes: an earlier "off" mustn't switch a screen someone has since woken.
     Raises FrameError if the agent is too old."""
     if not hand_control(cfg, frame):
         raise FrameError(too_old(frame))
-    if follow:
-        clear_hold(cfg, frame)
+    clear_hold(cfg, frame)
     if frame.follow_schedule != follow:
         registry.set_follow_schedule(cfg, frame, follow)
 

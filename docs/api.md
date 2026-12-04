@@ -322,9 +322,10 @@ gets a 400 `invalid`.
 ```
 
 `false`: the frame ignores the night schedule and the dark room until it's turned back
-on. The screen stays as it is; turning it on or off then lasts until it's released.
-`true`: the schedule and the room light decide again at once, and any screen turned
-on or off is released. It's kept across restarts (`screen.follow_schedule`). Returns
+on. The screen stays exactly as it is now (any earlier on or off is released, so it
+can't switch a screen someone has woken since); turning it on or off then lasts until
+it's released. `true`: the schedule and the room light decide again at once, and any
+screen turned on or off is released. It's kept across restarts (`screen.follow_schedule`). Returns
 the frame, with the same errors as `PUT …/screen`.
 
 ### `POST /api/v1/frames/<id>/slideshow`

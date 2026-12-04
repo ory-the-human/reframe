@@ -295,7 +295,9 @@ reach the frame within a second or two, because the server pings it.
   is: with no hold the agent doesn't switch it at all, and a hold applies with no end at
   schedule switches (an `until` time still ends it). When it goes back to `true`, the
   agent decides from the schedule and the room light at once. The server removes any
-  hold in the same change, so the schedule decides.
+  hold in the same change either way: following, so the schedule decides; not
+  following, so the screen stays as it is right now (an earlier "off" doesn't switch a
+  screen someone has woken since).
 - `brightness`: 1–100 percent of the panel's range, or `null` for automatic brightness
   (Android's own, which follows the room's light). The agent applies it at start and
   whenever the value or `brightness_seq` changes. `brightness_seq` goes up with every

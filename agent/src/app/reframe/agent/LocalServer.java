@@ -153,9 +153,11 @@ final class LocalServer extends Thread {
         }
         JSONArray actions = new JSONArray();
         for (String[] a : slideshow.take(SystemClock.elapsedRealtime())) actions.put(new JSONObject().put("id", a[0]).put("action", a[1]));
+        // In automatic the setting keeps an old value: the real level from the last report instead.
+        boolean auto = "auto".equals(screen.brightnessMode());
         int value = screen.brightnessValue();
-        JSONObject brightness = new JSONObject().put("auto", "auto".equals(screen.brightnessMode()))
-                .put("percent", value < 0 ? JSONObject.NULL : (Object) Math.round(value * 100 / 255f));
+        int percent = auto && screen.lastLevel >= 0 ? screen.lastLevel : value < 0 ? -1 : Math.round(value * 100 / 255f);
+        JSONObject brightness = new JSONObject().put("auto", auto).put("percent", percent < 0 ? JSONObject.NULL : (Object) percent);
         return new JSONObject().put("on", screen.isOn()).put("paused", slideshow.paused).put("actions", actions)
                 .put("brightness", brightness).toString();
     }
