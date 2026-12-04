@@ -49,6 +49,30 @@ class HandControlTest(unittest.TestCase):
         frame = frame or self.frame
         return self.client.get("/agent/v1/config", headers={"Authorization": "Bearer " + frame.agent_key}).get_json()
 
+    # The night's schedule
+
+    def test_turning_the_night_off_keeps_its_hours(self):
+        setting = config.FRAME_SETTING["screen_schedule"]
+        for value in ("always", "23:00-07:00", "always 22:30-06:45"):
+            self.assertIsNone(setting.check(value), value)
+        for value in ("always 23:00-23:00", "always23:00-07:00", "always 25:00-07:00", "never"):
+            self.assertIsNotNone(setting.check(value), value)
+        self.assertIsNone(setting.typed("always 22:30-06:45"))  # always on
+        self.assertEqual(config.schedule_hours("always 22:30-06:45"), ("22:30", "06:45"))
+
+        page = f"/frames/{self.frame.id}"
+        self.client.post(page, data={"screen_schedule": ["no", "yes"], "screen_off_at": "22:30", "screen_on_at": "06:45"})
+        self.assertEqual(self.fresh().display["screen_schedule"], "22:30-06:45")
+        self.assertEqual(self.config()["screen"]["schedule"], {"off": "22:30", "on": "06:45"})
+        self.client.post(page, data={"screen_schedule": "no", "screen_off_at": "22:30", "screen_on_at": "06:45"})
+        self.assertEqual(self.fresh().display["screen_schedule"], "always 22:30-06:45")
+        self.assertIsNone(self.config()["screen"]["schedule"])
+        html = self.client.get(page).get_data(as_text=True)
+        self.assertIn('value="22:30"', html)  # the hours stay on the page, to turn back on
+        self.assertIn('value="06:45"', html)
+        self.client.post(page, data={"screen_schedule": ["no", "yes"], "screen_off_at": "22:30", "screen_on_at": "06:45"})
+        self.assertEqual(self.fresh().display["screen_schedule"], "22:30-06:45")
+
     # Brightness
 
     def test_the_view_has_the_reported_brightness_as_a_percent_and_the_light(self):
