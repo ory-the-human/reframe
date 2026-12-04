@@ -121,6 +121,14 @@ Open it on the screen. The link works as that screen's password, so share it
 only with the screen. Swipe or use the arrow keys to go back and forth. To change
 a setting on one screen only, add it to the link, such as `?interval=10`.
 
+**Home Assistant.** A slideshow on a Home Assistant dashboard, drawn by the
+**reframe frame** card that comes with the Home Assistant integration (from 0.2.0).
+Give it a name and, if you like, the album it shows. In Home Assistant, edit a
+dashboard, choose **Add card → reframe frame** and pick the frame; the card's editor
+can also add a new one. Its page in reframe says how many screens show it ("Showing
+on 2 screens", or "Not on screen" when no dashboard with the card is open, which is
+normal and not a problem).
+
 **Folder.** Mount the folder into the container (see the commented line in the
 compose file), then enter the path inside the container, such as `/frame`.
 
@@ -307,9 +315,9 @@ Assistant, then add reframe: Home Assistant usually finds it by itself (see
 Discovery below). It asks for an API token. Frames are added and removed in reframe;
 Home Assistant follows.
 
-**On a dashboard.** To show the slideshow on a Home Assistant dashboard, add a
-browser frame in reframe, copy its slideshow link from the frame's page, and put it
-in a Webpage card. If Home Assistant is on `https`, the browser won't load an `http`
+**On a dashboard.** From integration 0.2.0, add a Home Assistant frame (above) and
+the reframe frame card. Before that, add a browser frame in reframe, copy its
+slideshow link from the frame's page, and put it in a Webpage card. If Home Assistant is on `https`, the browser won't load an `http`
 link inside it: open reframe over `https` too, or use the Picture entity card with
 the frame's *Now showing* image instead.
 

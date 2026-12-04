@@ -42,7 +42,9 @@ reframe never calls it offline or shows it as a problem:
 
 ## Order
 
-1. reframe: the `ha` kind, `albums` on create, viewers and their status.
+1. reframe: the `ha` kind, `albums` on create, viewers and their status, the playlist
+   and media in the API, and the shared engine
+   ([slideshow-engine.md](slideshow-engine.md), [api.md](api.md)).
 2. Integration: pass-through, the add-frame command, entities for `ha` frames.
 3. Integration: the card and its editor.
 4. Release server 0.2.0 and integration 0.2.0.

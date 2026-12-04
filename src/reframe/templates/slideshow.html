@@ -8,23 +8,7 @@
   <title>reframe slideshow</title>
   <style>
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
-    #stage { position: absolute; left: 50%; top: 50%; overflow: hidden; }
-    .slide { position: absolute; inset: 0; display: flex; gap: 6px; opacity: 0;
-             transition: opacity 1.2s ease; }
-    .slide.pair { background: #fff; }
-    /* Two photos fill their halves (trimming a little), split by a white line. */
-    .slide.pair .cell img { object-fit: cover; }
-    .slide.shown { opacity: 1; }
-    .slide.column { flex-direction: column; }
-    .cell { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
-    .cell img, .cell video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-    /* A tiny copy of the photo, stretched and blurred, fills the space around it. */
-    .cell canvas { position: absolute; inset: -10%; width: 120%; height: 120%; object-fit: cover;
-                   filter: blur(24px) brightness(0.75); }
-    .date { position: absolute; bottom: 12px; width: 100%; text-align: center; color: #fff;
-            font: 14px system-ui, sans-serif; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); }
-    #message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-               color: #888; font: 18px system-ui, sans-serif; text-align: center; padding: 24px; }
+    #show { position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
     /* The settings panel, only when the frame's agent serves the page. */
     #gear, #panel, #update, #updatemsg { position: fixed; display: none; color: #fff; font: 26px system-ui, sans-serif;
                     background: rgba(0, 0, 0, 0.75); border-radius: 16px; }
@@ -51,7 +35,7 @@
   </style>
 </head>
 <body>
-<div id="stage"><div id="message">Loading…</div></div>
+<div id="show"></div>
 <div id="gear">⚙</div>
 <div id="update">⇩<i></i></div>
 <div id="updatemsg"></div>
@@ -79,27 +63,16 @@
 <script>
 (function () {
   "use strict";
+  // The slideshow itself: static/slideshow-engine.js, inlined so the agent's copy of this page plays offline.
+{{ engine }}
+
   var base = {{ url_for('slideshow', key=key) | tojson }};
   var PAGE_VERSION = {{ page_version | tojson }};
   var newPage = null;   // a newer page's version, loaded at the next photo
   var params = new URLSearchParams(location.search);
-  var stage = document.getElementById("stage");
-  var message = document.getElementById("message");
-  var REFRESH_MS = 10 * 1000;  // how often to check for new photos and settings
-  var MAX_VIDEO_MS = 5 * 60 * 1000;
-
-  var display = null;   // settings from the server, with URL overrides applied
-  var items = [];       // [{name, type, taken}]
-  var queue = [];       // names still to show this round
-  var timer = null;
-  var current = null;   // the slide element on screen
-  var history = [];     // names on each slide shown, for swiping back
-  var pos = -1;         // index in history of the slide on screen
-  var HISTORY_MAX = 50;
-  var seq = 0;          // bumped per slide change, so a slow load can't override a newer one
   var agentHere = false; // served by the frame's agent, which offers the settings panel
-  var asleep = false;    // the frame's screen is off: no timer, and no video
-  var paused = false;    // the owner paused the slideshow (from the agent): no timer, a video stands still
+  var asleep = false;    // the frame's screen is off
+  var paused = false;    // the owner paused the slideshow (from the agent)
   var showing = null;    // {id, kind, since} of the slide on screen, for the agent
   var doneActions = [];  // ids of the agent's nexts and previouses already done
   var frameBrightness = null; // {auto, percent} from agents that set the brightness
@@ -118,213 +91,6 @@
     return out;
   }
 
-  // Orientation: "auto" follows the screen. A fixed choice that doesn't match what
-  // the browser reports rotates the picture, for screens mounted sideways.
-  function screenIsPortrait() { return window.innerHeight > window.innerWidth; }
-
-  function targetIsPortrait() {
-    var o = display ? display.orientation : "auto";
-    if (o === "auto") return screenIsPortrait();
-    return o.indexOf("portrait") === 0;
-  }
-
-  function layoutStage() {
-    var o = display ? display.orientation : "auto";
-    var flipped = /-flipped$/.test(o);
-    var mismatch = o !== "auto" && targetIsPortrait() !== screenIsPortrait();
-    var angle = mismatch ? (flipped ? 270 : 90) : (flipped ? 180 : 0);
-    var w = window.innerWidth, h = window.innerHeight;
-    if (mismatch) { var t = w; w = h; h = t; }
-    stage.style.width = w + "px";
-    stage.style.height = h + "px";
-    stage.style.transform = "translate(-50%, -50%) rotate(" + angle + "deg)";
-  }
-
-  function shuffled(list) {
-    var a = list.slice();
-    for (var i = a.length - 1; i > 0; i--) {
-      var j = Math.floor(Math.random() * (i + 1));
-      var t = a[i]; a[i] = a[j]; a[j] = t;
-    }
-    return a;
-  }
-
-  function byName(name) {
-    for (var i = 0; i < items.length; i++) if (items[i].name === name) return items[i];
-    return null;
-  }
-
-  function nextItem() {
-    // Drop names that were removed since the queue was built.
-    while (queue.length && !byName(queue[0])) queue.shift();
-    if (!queue.length) {
-      var names = items.map(function (i) { return i.name; });
-      queue = display.shuffle ? shuffled(names) : names;
-    }
-    return queue.length ? byName(queue.shift()) : null;
-  }
-
-  function peekItem() {
-    while (queue.length && !byName(queue[0])) queue.shift();
-    return queue.length ? byName(queue[0]) : null;
-  }
-
-  function mediaUrl(item) { return base + "/media/" + encodeURIComponent(item.name); }
-
-  function loadImage(item) {
-    return new Promise(function (resolve) {
-      var img = new Image();
-      img.taken = item.taken;
-      img.itemName = item.name;
-      img.onload = function () { resolve(img); };
-      img.onerror = function () { resolve(null); };
-      img.src = mediaUrl(item);
-    });
-  }
-
-  function isPortrait(img) { return img.naturalHeight > img.naturalWidth; }
-
-  // A photo "fits badly" when its orientation is the opposite of the screen's,
-  // e.g. a portrait photo on a landscape frame. Two of those share the screen.
-  function fitsBadly(img) { return isPortrait(img) !== targetIsPortrait(); }
-
-  function blurredCopy(img) {
-    var canvas = document.createElement("canvas");
-    canvas.width = 24;
-    canvas.height = Math.max(1, Math.round(24 * img.naturalHeight / img.naturalWidth));
-    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas;
-  }
-
-  function cell(el, alone) {
-    var div = document.createElement("div");
-    div.className = "cell";
-    if (alone && el.tagName === "IMG" && display.fill !== "black") div.appendChild(blurredCopy(el));
-    div.appendChild(el);
-    if (display.date && el.taken) {
-      var date = document.createElement("div");
-      date.className = "date";
-      // The date where it was taken: the stamp's own YYYY-MM-DD, not the frame's zone.
-      date.textContent = new Date(el.taken.slice(0, 10) + "T12:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-      div.appendChild(date);
-    }
-    return div;
-  }
-
-  function show(elements, stacked) {
-    var first = elements[0];
-    showing = { id: first.itemName, kind: first.tagName === "VIDEO" ? "video" : "photo", since: Math.floor(Date.now() / 1000) };
-    checkScreen();
-    var slide = document.createElement("div");
-    slide.className = "slide" + (stacked ? " column" : "") + (elements.length > 1 ? " pair" : "");
-    elements.forEach(function (el) { slide.appendChild(cell(el, elements.length === 1)); });
-    stage.appendChild(slide);
-    message.style.display = "none";
-    // Force a layout so the fade-in transition runs.
-    void slide.offsetWidth;
-    slide.classList.add("shown");
-    var old = current;
-    current = slide;
-    if (old) setTimeout(function () { old.remove(); }, 1300);
-  }
-
-  function schedule(ms) {
-    clearTimeout(timer);
-    if (!asleep && !paused) timer = setTimeout(advance, ms);
-  }
-
-  // Android's WebView draws a grey play button on a video without a poster.
-  var NO_POSTER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-
-  function showVideo(item) {
-    var my = seq;
-    var video = document.createElement("video");
-    video.poster = NO_POSTER;
-    video.preload = "auto";
-    video.muted = !(agentHere && display.sound);
-    video.autoplay = !paused;
-    video.itemName = item.name;
-    video.playsInline = true;
-    video.taken = item.taken;
-    video.onended = function () { schedule(0); };
-    video.onerror = function () { if (my === seq) schedule(0); };
-    // Keep the photo on screen until the video's first frame is ready.
-    var shown = false;
-    function reveal() {
-      if (shown) return;
-      shown = true;
-      if (my !== seq || asleep) { video.removeAttribute("src"); video.load(); return; }
-      show([video], false);
-      if (paused) video.pause(); else video.play().catch(function () {});
-    }
-    video.addEventListener("loadeddata", reveal);
-    setTimeout(reveal, 3000);
-    video.src = mediaUrl(item);
-    schedule(MAX_VIDEO_MS);
-  }
-
-  function showImages(imgs) {
-    // Two photos: side by side on a landscape screen, stacked on a portrait one.
-    show(imgs, imgs.length > 1 && targetIsPortrait());
-    schedule(display.interval * 1000);
-  }
-
-  function record(names) {
-    history.push(names);
-    if (history.length > HISTORY_MAX) history.shift();
-    pos = history.length - 1;
-  }
-
-  // Show a slide from history again (after swiping back, or forward again).
-  function go(index) {
-    var my = ++seq;
-    var list = history[index].map(byName).filter(Boolean);
-    if (!list.length) { history.splice(index, 1); pos = Math.min(pos, history.length - 1); advance(); return; }
-    pos = index;
-    if (list[0].type === "video") { showVideo(list[0]); return; }
-    Promise.all(list.map(loadImage)).then(function (imgs) {
-      if (my !== seq) return;
-      imgs = imgs.filter(Boolean);
-      if (imgs.length) showImages(imgs); else schedule(0);
-    });
-  }
-
-  function advance() {
-    if (newPage && !asleep && reloadOnce(newPage)) return;
-    if (pos < history.length - 1) { go(pos + 1); return; }
-    var my = ++seq;
-    if (!items.length) {
-      message.textContent = "No photos yet. They appear here once reframe has synced some.";
-      message.style.display = "flex";
-      if (current) { current.remove(); current = null; }
-      schedule(REFRESH_MS);
-      return;
-    }
-    var item = nextItem();
-    // With the screen off, hold on a photo: a video could play its sound in the dark.
-    for (var n = 0; asleep && item.type === "video" && n < items.length; n++) item = nextItem();
-    if (asleep && item.type === "video") return;
-    if (item.type === "video") { record([item.name]); showVideo(item); return; }
-    loadImage(item).then(function (img) {
-      if (my !== seq) return;
-      if (!img) { schedule(0); return; }
-      var candidate = display.layout === "pair" && fitsBadly(img) ? peekItem() : null;
-      var second = candidate && candidate.type === "image" && candidate.name !== item.name
-        ? loadImage(candidate) : Promise.resolve(null);
-      return second.then(function (img2) {
-        if (my !== seq) return;
-        if (img2 && fitsBadly(img2)) {
-          queue.shift();
-          record([item.name, candidate.name]);
-          showImages([img, img2]);
-        } else {
-          record([item.name]);
-          showImages([img]);
-        }
-      });
-    });
-  }
-
   // Once per version, so a page that still comes back old can't reload in a loop.
   function reloadOnce(version) {
     try {
@@ -335,36 +101,23 @@
     return true;
   }
 
-  function back() {
-    if (pos > 0) go(pos - 1);
-  }
-
-  function refresh(first) {
-    return fetch(base + "/playlist", { cache: "no-store" })
-      .then(function (r) { return r.json(); })
-      .then(function (data) {
-        var before = display ? JSON.stringify(display) : null;
-        display = applyOverrides(data.display);
-        items = data.items;
-        agentHere = !!data.agent;
-        updateAt = data.update || null;
-        if (data.page_version && data.page_version !== PAGE_VERSION) newPage = data.page_version;
-        if (before !== JSON.stringify(display)) {
-          queue = [];
-          layoutStage();
-          showSettings();
-          var video = current && current.querySelector("video");
-          if (video) video.muted = !(agentHere && display.sound);
-          // A new interval applies to the photo on screen too, not only the next one.
-          if (!first && current && !current.querySelector("video")) schedule(display.interval * 1000);
-        }
-        if (first) advance();
-      })
-      .catch(function () {
-        // Keep showing what we have; try again later.
-        if (first) { message.textContent = "Can't reach reframe. Retrying…"; setTimeout(function () { refresh(true); }, 10000); }
-      });
-  }
+  var slideshow = start(document.getElementById("show"), {
+    playlist: function () {
+      return fetch(base + "/playlist", { cache: "no-store" }).then(function (r) { return r.json(); });
+    },
+    mediaUrl: function (item) { return base + "/media/" + encodeURIComponent(item.name); },
+    overrides: applyOverrides,
+    sound: function (d) { return agentHere && d.sound; },
+    onPlaylist: function (data) {
+      agentHere = !!data.agent;
+      updateAt = data.update || null;
+      if (data.page_version && data.page_version !== PAGE_VERSION) newPage = data.page_version;
+    },
+    onDisplay: function () { showSettings(); },
+    onShowing: function (s) { showing = s; checkScreen(); },
+    beforeAdvance: function () { return !!newPage && !asleep && reloadOnce(newPage); },
+    swipe: false
+  });
 
   // The agent says when the frame's screen is off (the slideshow pauses until it's back on), whether
   // the owner paused it, and any next or previous asked for. The page tells it what's on screen.
@@ -382,37 +135,22 @@
           if (doneActions.indexOf(a.id) >= 0) return;
           doneActions.push(a.id);
           if (doneActions.length > 50) doneActions.shift();
-          if (a.action === "next") advance();
-          if (a.action === "previous") back();
+          if (a.action === "next") slideshow.next();
+          if (a.action === "previous") slideshow.previous();
         });
         if (s.on === !asleep) return;
         asleep = !s.on;
-        var video = current && current.querySelector("video");
-        if (asleep && video) { video.pause(); pos = history.length - 1; advance(); }
-        else if (asleep) clearTimeout(timer);
-        else schedule(display.interval * 1000);
+        slideshow.sleep(asleep);
       }).catch(function () {});
   }
 
-  // The owner's pause, apart from the screen's: a video stands still on screen instead of moving on.
   function setPaused(on) {
     paused = on;
-    var video = current && current.querySelector("video");
-    if (paused) {
-      clearTimeout(timer);
-      if (video) video.pause();
-    } else if (video) {
-      if (!asleep) video.play().catch(function () {});
-      schedule(MAX_VIDEO_MS);
-    } else {
-      schedule(display.interval * 1000);
-    }
+    slideshow.pause(on);
     checkScreen();
   }
   setInterval(checkScreen, 2000);
 
-  window.addEventListener("resize", layoutStage);
-  window.addEventListener("orientationchange", layoutStage);
   // Swipe (or arrow keys) for the next or previous photo.
   var touchX = null, touchY = null;
   document.addEventListener("touchstart", function (e) {
@@ -425,11 +163,11 @@
     var dx = e.changedTouches[0].clientX - touchX, dy = e.changedTouches[0].clientY - touchY;
     touchX = null;
     if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
-    if (dx < 0) advance(); else back();
+    if (dx < 0) slideshow.next(); else slideshow.previous();
   }, { passive: true });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "ArrowRight") advance();
-    if (e.key === "ArrowLeft") back();
+    if (e.key === "ArrowRight") slideshow.next();
+    if (e.key === "ArrowLeft") slideshow.previous();
   });
   document.addEventListener("click", function () {
     var el = document.documentElement;
@@ -468,6 +206,8 @@
   panel.addEventListener("click", touched);
   panel.addEventListener("input", touched);
   function showSettings() {
+    var display = slideshow.display();
+    if (!display) return;
     $("interval").textContent = display.interval + " s";
     $("sound").checked = display.sound;
     $("volume").value = display.volume;
@@ -486,10 +226,10 @@
   // Applies at once on the frame; the agent passes it on to the server.
   function save(changes) {
     fetch(base + "/settings", { method: "POST", body: JSON.stringify(changes) })
-      .then(function () { return refresh(false); });
+      .then(function () { return slideshow.refresh(); });
   }
   function step(dir) {
-    var v = display.interval;
+    var v = slideshow.display().interval;
     save({ interval: Math.max(5, Math.min(300, v % 5 ? Math.round(v / 5) * 5 : v + 5 * dir)) });
   }
   $("slower").addEventListener("click", function () { step(-1); });
@@ -586,10 +326,6 @@
   }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) keepAwake(); });
   keepAwake();
-
-  layoutStage();
-  refresh(true);
-  setInterval(function () { refresh(false); }, REFRESH_MS);
 })();
 </script>
 </body>

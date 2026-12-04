@@ -486,7 +486,9 @@ doesn't poll at all.
 
 From agent 0.3.0 the kiosk plays the slideshow from the agent on
 `http://127.0.0.1:1992/show/<key>`, with the server's URL layout, so the page is the
-same `slideshow.html`. Photos and videos keep playing while the server is off, with
+same `slideshow.html`. The page carries the slideshow engine
+([slideshow-engine.md](slideshow-engine.md)) inline, as a classic script, so the
+agent's copy needs nothing else from the server. Photos and videos keep playing while the server is off, with
 the last display settings and dates.
 
 - **Copy:** once a minute, and when the server pings (from agent 0.5.0), on its own thread, the agent fetches

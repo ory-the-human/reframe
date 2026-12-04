@@ -297,8 +297,9 @@ The pieces:
   your type needs a new target. `validate()`, `target` and `_default_port()`
   handle per-type details.
 - **Building an adapter:** `build()` in `src/reframe/frames/__init__.py` maps
-  a `FrameConfig` to its adapter. Kiosk frames always build a `WebFrame`, since
-  the server hosts their slideshow.
+  a `FrameConfig` to its adapter. Kiosk, browser (`web`) and Home Assistant (`ha`)
+  frames build a `WebFrame`, since the server hosts their slideshow; the slideshow
+  itself is `static/slideshow-engine.js` ([slideshow-engine.md](slideshow-engine.md)).
 - **Kiosk setup:** `src/reframe/frames/kiosk.py`. The web UI runs it in a
   background job (`_start_kiosk` and `_run_kiosk_job` in `src/reframe/web.py`)
   and the CLI in `cmd_kiosk` (`src/reframe/cli.py`). Both only accept
