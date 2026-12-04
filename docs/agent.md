@@ -281,6 +281,22 @@ reach the frame within a second or two, because the server pings it.
   passed.
 - `screen_brightness` is a kiosk-only frame setting: a number from 1 to 100, or empty
   for "the frame's own".
+- Details of the server's side:
+  - Hand control is offered when the latest report's `agent_version` starts with a
+    version of 0.5.0 or later (`0.5.0`, `0.5.1-dev`). A local build must report such a
+    version too.
+  - `until` is stored as whole seconds. The server removes a hold whose `until` has
+    passed when it builds a config or gets a report; the agent ends it at `until` by
+    itself.
+  - `hold_ended` removes the hold only when it's the current hold's id. Others are
+    ignored.
+  - The ping is `POST /v1/poke` with an empty body. The server ignores the reply.
+    It uses the latest report's `ip` (IPv4) and `events_port` (a whole number from 1
+    to 65535), so reports must keep sending both.
+  - "Its settings" includes the slideshow settings (`/agent/v1/slideshow`'s `display`),
+    which aren't in the config.
+  - The server doesn't ping after the agent's own calls: reports, and settings
+    changed on the frame (`/agent/v1/display`).
 
 ## Local slideshow
 
