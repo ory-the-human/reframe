@@ -1,12 +1,13 @@
 """The JSON API at /api/v1. Run: python -m unittest"""
 
+import dataclasses
 import os
 import tempfile
 import unittest
 from base64 import b64encode
 from unittest import mock
 
-from reframe import agent, config, web
+from reframe import agent, api, config, web
 from reframe.frames import registry
 from reframe.sources import local
 
@@ -25,6 +26,7 @@ class ApiTest(unittest.TestCase):
         web.app.secret_key = b"test"
         web._kiosk_jobs.clear()
         web._frame_checks.clear()
+        api._ambient_albums.clear()
         self.client = web.app.test_client()
 
     def tearDown(self):
@@ -52,6 +54,17 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(reply.status_code, status, reply.get_data(as_text=True))
         self.assertEqual(reply.json["error"]["code"], code)
         self.assertTrue(reply.json["error"]["message"])
+
+    def test_polls_dont_ask_google_for_the_albums_each_time(self):
+        cfg = dataclasses.replace(self.cfg, source="google_ambient")
+        listed = ([{"id": "g1", "name": "G", "service": "google_ambient"}], None)
+        with mock.patch.object(config, "load", return_value=cfg), \
+             mock.patch.object(web, "_all_albums", return_value=listed) as asked:
+            self.get("/state")
+            self.get("/state")
+            self.assertEqual(asked.call_count, 1)
+            self.get("/albums")
+            self.assertEqual(asked.call_count, 2)
 
     def test_state_has_the_server_frames_and_albums(self):
         frame = registry.add(self.cfg, "f", "web", albums=[self.a])

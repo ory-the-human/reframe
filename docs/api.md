@@ -43,7 +43,8 @@ can change.
 ### `GET /api/v1/state`
 
 Everything, for a poll: `{"server": …, "frames": [ … ], "albums": [ … ], "albums_error": …}`,
-each as below.
+each as below. With the Google Photos Ambient source, its albums here can be up to
+10 minutes old, so polls don't ask Google each time; `GET /api/v1/albums` always asks.
 
 ### `GET /api/v1/server`
 

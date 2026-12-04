@@ -7,6 +7,7 @@ carry an ETag, so a poll that sends If-None-Match gets a bare 304 when nothing c
 """
 
 import os
+import time
 from typing import Any, Optional
 
 from flask import Blueprint, Response, request, send_file, url_for
@@ -185,8 +186,21 @@ def _one_frame(cfg: config.Config, frame_id: str) -> dict[str, Any]:
     return _frames(cfg, [_find(cfg, frame_id)])[0]
 
 
-def _albums(cfg: config.Config, all_frames: list[registry.FrameConfig]) -> dict[str, Any]:
-    albums, error = web._all_albums(cfg)
+# Google Photos Ambient asks Google for its albums, so /state keeps its list a while: HA polls every 30 s.
+ALBUMS_TTL = 600
+_ambient_albums: dict[str, Any] = {}
+
+
+def _source_albums(cfg: config.Config, fresh: bool = False) -> tuple[list[dict[str, str]], Optional[str]]:
+    if cfg.source != "google_ambient":
+        return web._all_albums(cfg)
+    if fresh or time.monotonic() - _ambient_albums.get("at", -ALBUMS_TTL) >= ALBUMS_TTL:
+        _ambient_albums.update(at=time.monotonic(), listed=web._all_albums(cfg))
+    return _ambient_albums["listed"]
+
+
+def _albums(cfg: config.Config, all_frames: list[registry.FrameConfig], fresh: bool = False) -> dict[str, Any]:
+    albums, error = _source_albums(cfg, fresh)
     counts = sync.album_counts(cfg)
     return {
         "albums": [{**a, "kind_label": web.ALBUM_KINDS[a["service"]],
@@ -227,7 +241,7 @@ def frame_settings():
 @bp.get("/albums")
 def albums():
     cfg = config.load()
-    return _albums(cfg, frames.load_all(cfg))
+    return _albums(cfg, frames.load_all(cfg), fresh=True)
 
 
 @bp.get("/frames")
@@ -352,7 +366,7 @@ def kiosk_deprovision(frame_id: str):
 def sync_start():
     cfg = config.load()
     album = _text(_body("album"), "album") or None
-    if album is not None and album not in {a["id"] for a in web._all_albums(cfg)[0]}:
+    if album is not None and album not in {a["id"] for a in _source_albums(cfg, fresh=True)[0]}:
         raise ApiError(404, f"No album {album!r}")
     if not web._start_sync(album):
         raise ApiError(409, "A sync is already running", "busy")
