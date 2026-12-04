@@ -1,0 +1,236 @@
+# JSON API
+
+The server's status and actions as JSON, under `/api/v1`, beside the web UI. It's
+meant for scripts and for a Home Assistant integration. Each route calls the same
+code as the matching web page, so it checks input the same way.
+
+## Basics
+
+- **Password.** The API needs the web UI's password (`WEB_PASSWORD`) when one is set.
+  Send it with HTTP basic auth; any username works. A browser that's signed in to
+  the web UI can use its session cookie instead.
+- **POST bodies are JSON.** Every POST must send `Content-Type: application/json`,
+  even with no body (send `{}`), or it gets a 415. This stops other websites from
+  sending requests through a signed-in browser: a form can't send that content type,
+  and a script on another site needs a CORS preflight, which reframe never answers.
+  Browsers also ask first before cross-site PATCH and DELETE requests. A POST with an
+  `Origin` or `Referer` from another host is refused with a 403, as in the web UI.
+- **Errors** are JSON with an HTTP status, never a redirect or an HTML page:
+
+  ```json
+  {"error": {"code": "invalid", "message": "interval: give a whole number from 3 to 3600."}}
+  ```
+
+  Codes: `bad_request`, `invalid` (a value the web UI would refuse too),
+  `unauthorized` (401), `cross_origin` (403), `not_found`, `method_not_allowed`,
+  `conflict`, `busy`, `kiosk`, `no_agent`, `no_update` (409), `json_required` (415),
+  `server_error` (500).
+- **Times** are Unix timestamps in seconds.
+- **Polling.** `GET /api/v1/state` returns everything in one reply. Every JSON GET
+  reply has an `ETag`. Send it back as `If-None-Match`, and you get a bare `304` while
+  nothing has changed. Kiosk frames report once a minute, and each report changes
+  the state, so with kiosk frames about half of 30-second polls still get a full reply.
+
+## Frame ids
+
+A frame's `id` (`f-` and 6 hex digits, like `f-3a9c01`) is set when the frame is
+added and never changes, including on a rename. Use it as the unique id of the
+frame's Home Assistant device. Frame URLs also accept the frame's name, but names
+can change.
+
+## Reading
+
+### `GET /api/v1/state`
+
+Everything, for a poll: `{"server": …, "frames": [ … ], "albums": [ … ], "albums_error": …}`,
+each as below. With the Google Photos Ambient source, its albums here can be up to
+10 minutes old, so polls don't ask Google each time; `GET /api/v1/albums` always asks.
+
+### `GET /api/v1/server`
+
+```json
+{
+  "version": "0.1.8",
+  "agent_version": "0.4.5",
+  "agent_local": false,
+  "updates": {
+    "check": true,
+    "auto_update_agent": false,
+    "checked_at": 1764700000.0,
+    "error": null,
+    "server": {"version": "0.1.9", "url": "https://github.com/…/releases/tag/v0.1.9"},
+    "agent": {"version": "0.4.6", "sha256": "…", "url": "…", "min_server": "0.1.8", "compatible": true}
+  },
+  "sync": {
+    "running": false,
+    "minutes": 60,
+    "last": {"started": 1764700000.0, "finished": 1764700042.0, "error": null, "frames": 3, "frames_failed": 0}
+  }
+}
+```
+
+- `agent_version`: the agent release kiosk frames are told to run. `agent_local` is
+  true when the server serves a local build (`AGENT_APK`) instead.
+- `updates.server` and `updates.agent` are null unless a newer release is out. An
+  agent update can be approved when `compatible` is true.
+- `sync.minutes`: minutes between automatic syncs, 0 when they're off.
+  `sync.last`: the last sync of every album, or null.
+
+### `GET /api/v1/frames` and `GET /api/v1/frames/<id>`
+
+`{"frames": [frame, …]}`, or one frame:
+
+```json
+{
+  "id": "f-3a9c01",
+  "name": "Kitchen",
+  "kind": "cozyla_adb",
+  "kind_label": "Cozyla frame",
+  "kiosk": true,
+  "needs_kiosk": false,
+  "profile": "cozyla",
+  "address": "192.168.1.50:5555",
+  "folder": "",
+  "every_album": false,
+  "albums": [{"id": "local-1a2b3c4d5e6f", "name": "Family"}],
+  "settings": {"display_interval": "15", "display_shuffle": "yes", "screen_schedule": "23:00-07:00", "…": "…"},
+  "own_settings": ["screen_schedule"],
+  "status": {"state": "ok", "text": "Online"},
+  "photos": 412,
+  "last_sync": {"finished": 1764700042.0, "error": null, "note": "",
+                "albums": [{"album": "Family", "added": 2, "kept": 410, "removed": 0, "resized": 0, "waiting": 0, "failed": 0, "note": ""}]},
+  "agent": {
+    "online": true, "reported_at": 1764700100, "agent_version": "0.4.5", "update_error": null, "config_current": true,
+    "temperatures": {"cpu": 48.0}, "temp": 48.0, "load": [0.8, 0.7, 0.6], "cpus": 4, "mem_pct": 61.2,
+    "mem_total_mb": 1985.0, "storage_free_mb": 9120.5, "storage_total_mb": 11900.0, "uptime": 86400.0,
+    "time": "…", "timezone": "Europe/Amsterdam", "screen": {"on": true, "lux": 120.0},
+    "foreground": "…", "adb": "off", "fixes": [{"at": 1764600000, "what": "restarted the kiosk"}]
+  },
+  "screenshot": {"at": 1764690000.0, "requested": false},
+  "reboot_requested": false,
+  "slideshow_url": "http://192.168.1.10:1992/show/…",
+  "check": null,
+  "kiosk_job": null
+}
+```
+
+- `kind`: `cozyla_adb`, `web` (browser slideshow) or `folder`. `kiosk` is true once a
+  Cozyla frame is set up as a kiosk; `needs_kiosk` until then.
+- `albums`: the albums the frame shows. Empty, with `every_album` true, means every album.
+- `settings`: the current value of each setting that applies to this frame, as
+  strings (see `/frame-settings`). `own_settings`: the ones the frame sets itself;
+  the others follow the server's defaults.
+- `status`: what the frame's card in the web UI shows. `state` is `ok`, `warn`,
+  `error` or `off`.
+- `photos`: files on the frame after the last sync.
+- `last_sync`: this frame's part of the last full sync, or null.
+- `agent`: the kiosk agent's last report, or null for frames without an agent or
+  before the first report. `online` is false after 3 minutes without a report.
+- `screenshot`: when the last screenshot arrived, and whether one has been asked
+  for. Null for frames without an agent.
+- `check`: the result of the last connection check since the server started.
+- `kiosk_job`: a kiosk setup or restore that's running or just finished; see below.
+
+### `GET /api/v1/frame-settings`
+
+What each setting is, to build controls from:
+
+```json
+{"settings": [
+  {"key": "display_interval", "name": "interval", "label": "Show each photo for", "kind": "number",
+   "group": "Slideshow", "applies": "slideshow", "default": "15", "options": null,
+   "min": 3, "max": 3600, "unit": "seconds", "hint": ""},
+  {"key": "display_shuffle", "name": "shuffle", "label": "Shuffle", "kind": "switch", "group": "Slideshow",
+   "applies": "slideshow", "default": "yes", "options": {"yes": "On", "no": "Off"}, "min": null, "max": null, "unit": "", "hint": ""}
+]}
+```
+
+`kind` is `number`, `choice`, `switch` (`yes` or `no`) or `schedule` (`always`, or
+the hours the screen is off, like `23:00-07:00`). `applies` is `all`, `slideshow`
+(browser and kiosk frames) or `kiosk`. `default` is the server's default.
+
+### `GET /api/v1/albums`
+
+```json
+{"albums": [{"id": "local-1a2b3c4d5e6f", "name": "Family", "service": "local", "kind_label": "Local album",
+             "photos": 120, "frames": ["f-3a9c01"]}],
+ "albums_error": null}
+```
+
+`frames`: the frames that show the album. `albums_error` is set when the photo
+source couldn't be asked; the list then has local albums only.
+
+### `GET /api/v1/frames/<id>/screenshot.png`
+
+The latest screenshot as a PNG, or 404 when there's none.
+
+### `GET /api/v1/frames/<id>/kiosk`
+
+```json
+{"kiosk": false, "profile": null,
+ "job": {"action": "setup", "step": "Installing the agent", "pct": 50, "done": false}}
+```
+
+`job` is null when nothing has run since the server started. When done, it has
+`result` (a sentence) or `error`. Opening the frame's page in the web UI clears a
+finished job, so `kiosk` is the lasting answer.
+
+## Changing
+
+### `PATCH /api/v1/frames/<id>`
+
+```json
+{"name": "Kitchen", "address": "192.168.1.51", "settings": {"display_interval": 20, "display_shuffle": false, "screen_schedule": null}}
+```
+
+Every field is optional. `settings` takes strings as the web UI stores them; numbers
+and true or false work too. `null` or `""` goes back to the server's default. Values
+are checked as on the frame's page, and nothing is saved if one is invalid (400).
+Returns the frame.
+
+### `POST /api/v1/frames/<id>/albums`
+
+`{"album": "<album id>", "show": true}` shows one album or hides it, and
+`{"every": true}` shows every album. `{"every": false}` lists every current album,
+so later ones aren't added. As in the web UI, hiding a frame's only album gives a
+409, as does turning albums off while the source can't be asked. Returns the frame.
+
+### `POST /api/v1/frames`
+
+```json
+{"kind": "kiosk", "name": "Kitchen", "address": "192.168.1.50"}
+```
+
+`kind`: `kiosk` (a Cozyla frame, set up as a kiosk straight away; needs `address`),
+`web` (a browser slideshow) or `folder` (needs `folder`). Returns 201 with the frame
+and a `Location` header. For a kiosk, the setup takes a minute or two; poll
+`GET /api/v1/frames/<id>/kiosk` about once a second until `job.done`. If the setup
+fails, the frame stays added and can be set up again with `kiosk/provision`.
+
+Adding a kiosk needs the address frames use to reach this server. That's the
+"Address frames use to reach this server" setting, or else the address the request
+was sent to. A request sent to `localhost` gets a 400.
+
+### `DELETE /api/v1/frames/<id>`
+
+204. A kiosk frame must be restored first (`kiosk/deprovision`), or it gets a 409
+with the code `kiosk`.
+
+### `POST /api/v1/frames/<id>/kiosk/provision` and `…/kiosk/deprovision`
+
+Set the frame up as a kiosk again (this also updates its kiosk settings), or restore
+it to how it was before. Cozyla frames only. Returns 202 with `{"job": …}`, the same
+job as `GET …/kiosk`. If a job is already running for the frame, you get that one.
+
+## Actions
+
+| Request | Reply |
+|---|---|
+| `POST /api/v1/sync` | 202 `{"started": true}`. Syncs every album. `{"album": "<id>"}` syncs one album. 409 `busy` while a sync runs. |
+| `POST /api/v1/frames/<id>/screenshot` | 202. The agent sends one within about a minute; watch `screenshot.at`. |
+| `POST /api/v1/frames/<id>/reboot` | 202. The frame reboots at its next report. |
+| `POST /api/v1/frames/<id>/check` | 200 `{"ok": true, "info": {…}}` or `{"ok": false, "error": "…"}`: whether the server can reach the frame. |
+| `POST /api/v1/updates/agent` | 200 `{"approved": "0.4.6"}`: kiosk frames update to the newer agent. 409 `no_update` if there's none, or it needs a newer server. |
+
+Screenshots and reboots need the frame's agent, so they're for kiosk frames only
+(409 `no_agent` otherwise).

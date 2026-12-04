@@ -9,6 +9,7 @@ Notes for working on reframe. To install and use it, see the [README](../README.
 - [roadmap.md](roadmap.md): where it's going, including Home Assistant.
 - [hosted-auth.md](hosted-auth.md): the planned hosted Google sign-in.
 - [agent.md](agent.md): the Android app on kiosk frames.
+- [api.md](api.md): the JSON API at `/api/v1`, for scripts and Home Assistant.
 - [cozyla-frame.md](cozyla-frame.md): what we found on the Cozyla frames.
 - [adding-frames.md](adding-frames.md): how to add support for another brand of frame.
 
