@@ -204,6 +204,84 @@ The server keeps the latest report, 12 hours of history (temperature, load, memo
 screen) and the last 50 fixes per frame in `/data/agents/<frame id>.json`. A frame
 counts as offline after 3 minutes without a report.
 
+## Hand control and pings (agent 0.5.0, server 0.1.9)
+
+The owner can turn a kiosk frame's screen on or off by hand and set its brightness,
+from the frame's page, the JSON API or Home Assistant. Changes, screenshots and reboots
+reach the frame within a second or two, because the server pings it.
+
+### The ping: `POST http://<frame ip>:1993/v1/poke`
+
+- The agent listens on port 1993 on all interfaces. This is a separate listener from the
+  local slideshow, which stays on `127.0.0.1`. It answers `POST /v1/poke` with `204` and
+  everything else with `404`. It reads and ignores a body of up to 1 KB, and closes the
+  connection after one request.
+- A poke means "check in now": the agent sends its report at once, and runs a copy
+  round of the local slideshow. The report's reply brings a new `config_version`, a
+  screenshot request or a reboot, as it does every minute.
+- **Rate limit:** at most one check-in every 2 seconds. Pokes that arrive in that window
+  lead to a single check-in when it ends.
+- **No authentication:** a forged poke can only cause a check-in with the server the
+  agent already trusts, using its own key.
+- The agent reports `"events_port": 1993` once it's listening. The server pings only
+  frames that report it, at the `ip` they report, with a 2-second timeout and no retry.
+  A failed ping costs nothing: the frame still checks in every `report_seconds`.
+- **When the server pings:** after
+  - any change to the frame's config: its settings, the server-wide defaults, a hold,
+    or anything else that changes `version`;
+  - a screenshot or reboot request;
+  - a sync that changed the frame's files.
+
+  Pings to one frame within 300 ms are merged into one.
+
+### In the config: `screen.hold` and `screen.brightness`
+
+```json
+"screen": {
+  "schedule": {"off": "23:00", "on": "07:00"},
+  "dark": true, "dark_lux": 5, "dark_seconds": 30,
+  "hold": {"id": "h-5f2a9c", "on": false, "until": null},
+  "brightness": 80
+}
+```
+
+- `hold` is `null` when there's none. While a hold lasts, the screen is on or off as it
+  says, whatever the schedule and room light. A touch still wakes a screen held off,
+  for the usual 5 minutes.
+  - `until` is a Unix time, or `null` for "until the schedule next changes": the hold
+    ends at the first switch of the schedule (to its on or off hours) after the agent
+    first saw this hold. With no schedule, a `null` hold lasts until it's removed.
+  - The agent remembers the ids of holds that have ended, across restarts, and never
+    applies one again. It reports the end (below), and the server then removes the hold.
+  - A new hold has a new `id`. Setting the same state again makes a new hold.
+- `brightness`: 1–100 percent of the panel's range, or `null` to leave the frame's own
+  brightness alone. The agent applies it when the value changes and at start, and turns
+  automatic brightness off while one is set. It doesn't fight changes made on the frame
+  until the value changes again.
+- Agents before 0.5.0 ignore both. The server offers hand control only for frames
+  whose agent reports 0.5.0 or later.
+
+### In the report
+
+```json
+"screen": {"on": false, "why": "hold", "hold": "h-5f2a9c", "hold_ended": null, "brightness": 204, …},
+"events_port": 1993
+```
+
+- `why` can now also be `hold`.
+- `hold` is the id of the hold being applied, or `null`.
+- `hold_ended` is the id of a hold that has ended, sent in every report until the config
+  no longer has it.
+- `brightness` stays the raw system value (0–255).
+
+### On the server
+
+- A frame has at most one hold. Setting one replaces it. It's removed when the owner
+  goes back to the schedule, when the agent reports it ended, or when `until` has
+  passed.
+- `screen_brightness` is a kiosk-only frame setting: a number from 1 to 100, or empty
+  for "the frame's own".
+
 ## Local slideshow
 
 From agent 0.3.0 the kiosk plays the slideshow from the agent on
