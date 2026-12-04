@@ -149,7 +149,7 @@ final class LocalServer extends Thread {
             JSONObject j = new JSONObject(body);
             JSONObject s = j.optJSONObject("showing");
             slideshow.page(s == null ? null : s.optString("id", null), s == null ? null : s.optString("kind", null),
-                    s == null ? 0 : s.optLong("since"), j.optBoolean("paused"), System.currentTimeMillis());
+                    s == null ? 0 : s.optLong("since"), j.optBoolean("paused"), System.currentTimeMillis(), SystemClock.elapsedRealtime());
         }
         JSONArray actions = new JSONArray();
         for (String[] a : slideshow.take(SystemClock.elapsedRealtime())) actions.put(new JSONObject().put("id", a[0]).put("action", a[1]));

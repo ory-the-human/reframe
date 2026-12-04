@@ -52,7 +52,7 @@ final class Slideshow {
      * What the page shows (id null for nothing) and whether it's paused. `sinceS` is when it
      * came on screen (Unix time); kept for the same id, and the agent's own time if it's unset.
      */
-    synchronized void page(String id, String kind, long sinceS, boolean paused, long nowMs) {
+    synchronized void page(String id, String kind, long sinceS, boolean paused, long nowMs, long uptimeMs) {
         pagePaused = paused;
         if (id == null || id.isEmpty() || (!"photo".equals(kind) && !"video".equals(kind))) {
             showingId = this.kind = null;
@@ -60,7 +60,8 @@ final class Slideshow {
             return;
         }
         if (id.equals(showingId) && kind.equals(this.kind)) return;
-        if (nowMs < followUntil) {
+        // followUntil is on the uptime clock, like take()'s; nowMs is the wall clock, for `since`.
+        if (uptimeMs < followUntil) {
             followed = id;
             followUntil = 0;
         }
