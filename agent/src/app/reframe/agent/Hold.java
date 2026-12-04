@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.TimeZone;
 
 /**
- * The owner's hand control of the screen (the config's screen.hold): whether a hold applies
+ * The screen turned on or off by the owner (the config's screen.hold): whether a hold applies
  * now, and when it ends. Ended holds are never applied again. No Android here, so agent/test.sh
  * can test it; Screen keeps its state in the agent's prefs.
  */

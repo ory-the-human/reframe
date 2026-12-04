@@ -1,5 +1,5 @@
 {# What a frame's agent last reported, as rows. `h` comes from agent.health(). #}
-{% from "_ui.html" import row, button %}
+{% from "_ui.html" import row, button, toggle %}
 
 {% macro spark(h, key, label, unit, fmt="%.1f") %}
 {% set points = sparkline(h.history, key) %}
@@ -12,7 +12,23 @@
 {% endif %}
 {% endmacro %}
 
-{% macro health_rows(h, screen=none, action=none) %}
+{% macro light(h) -%}
+{{ [("room %s lux"|format(h.screen.lux)) if h.screen.lux is not none, ("brightness %s"|format(h.screen.brightness)) if h.screen.brightness is not none] | select | join(", ") if h and h.screen else "" }}
+{%- endmacro %}
+
+{# The frame page's screen controls; `screen` comes from agent.screen(). #}
+{% macro screen_rows(h, screen, action, follow_action) %}
+{% set sub = [screen.text, light(h) | capitalize] | select | join(". ") %}
+{% if screen.hand_control %}
+{% call row("Screen", sub, value=screen.state or "Unknown") %}
+  {{ button("Turn off", action=action, fields={"to": "off"}) }}{{ button("Turn on", action=action, fields={"to": "on"}) }}
+  {%- if screen.follow_schedule and screen.hold %}{{ button("Back to schedule", action=action, fields={"to": "schedule"}) }}{% endif %}
+{% endcall %}
+{{ toggle(follow_action, "Follow schedule", "follow", screen.follow_schedule, subtitle="When off, the frame ignores the night schedule and the dark room until you turn this back on. The screen stays as it is.") }}
+{% else %}{{ row("Screen", sub, value=screen.state or "Unknown") }}{% endif %}
+{% endmacro %}
+
+{% macro health_rows(h, screen_elsewhere=False) %}
 {% if not h %}
 {{ row("No report yet", "The agent on the frame hasn't reported to this server") }}
 {% else %}
@@ -24,20 +40,9 @@
 {% if h.mem_pct is not none %}{{ row("Memory", value="%.0f%% of %.0f MB"|format(h.mem_pct, h.mem_total_mb)) }}{% endif %}
 {% if h.storage_total_mb %}{{ row("Storage", value="%.0f MB free of %.0f MB"|format(h.storage_free_mb, h.storage_total_mb)) }}{% endif %}
 {% if h.uptime is not none %}{{ row("Up for", value=duration(h.uptime)) }}{% endif %}
-{% if screen %}
-{# The frame's page: state and why, with hand control when the agent takes it. #}
-{% set light = [("room %s lux"|format(h.screen.lux)) if h.screen.lux is not none, ("brightness %s"|format(h.screen.brightness)) if h.screen.brightness is not none] | select | join(", ") if h.screen else "" %}
-{% set sub = [screen.reason[:1] | upper ~ screen.reason[1:], light | capitalize] | select | join(". ") %}
-{% if screen.hand_control %}
-{% call row("Screen", sub or none, value=screen.state or "Unknown") %}
-  {{ button("Turn off", action=action, fields={"to": "off"}) }}{{ button("Turn on", action=action, fields={"to": "on"}) }}
-  {%- if screen.hold %}{{ button("Back to schedule", action=action, fields={"to": "schedule"}) }}{% endif %}
-{% endcall %}
-{% elif h.screen %}{{ row("Screen", sub or none, value=screen.state or "Unknown") }}{% endif %}
-{% elif h.screen %}
+{% if h.screen and not screen_elsewhere %}
 {% set why = h.screen.why if h.screen.why and h.screen.why not in ("on", "off") else none %}
-{% set light = [("room %s lux"|format(h.screen.lux)) if h.screen.lux is not none, ("brightness %s"|format(h.screen.brightness)) if h.screen.brightness is not none] | select | join(", ") %}
-{{ row("Screen", light | capitalize or none, value=("On" if h.screen.on else "Off") ~ (" (" ~ why ~ ")" if why else "")) }}
+{{ row("Screen", light(h) | capitalize or none, value=("On" if h.screen.on else "Off") ~ (" (" ~ why ~ ")" if why else "")) }}
 {% endif %}
 {% if h.foreground %}{{ row("On screen", h.foreground) }}{% endif %}
 {% if h.adb %}{{ row("adb", value=adb_states[h.adb]) }}{% endif %}

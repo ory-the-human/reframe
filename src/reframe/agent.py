@@ -44,7 +44,7 @@ FIX_DETAIL = 2000  # characters, e.g. the crash the slideshow check found
 LOCAL_HOST = "127.0.0.1"
 MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
 SCREEN_PX = (100, 16384)  # sane panel sides, in pixels
-HAND_CONTROL = (0, 5, 0)  # the first agent that applies holds and brightness
+HAND_CONTROL = (0, 5, 0)  # the first agent that applies holds, follow_schedule and brightness
 POKE_PATH = "/v1/poke"
 POKE_MERGE = 0.3  # seconds: pokes to one frame within this go as one
 POKE_TIMEOUT = 2
@@ -82,7 +82,8 @@ def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
     body: dict[str, Any] = {
         "api": API_VERSION,
         "frame": {"id": frame.id, "name": frame.name},
-        "screen": {**registry.screen_for(cfg, frame), "hold": hold(cfg, frame)},
+        "screen": {**registry.screen_for(cfg, frame), "hold": hold(cfg, frame), "follow_schedule": frame.follow_schedule,
+                   "brightness_seq": frame.brightness_seq},
         "slideshow": {"paused": frame.paused},
         "report_seconds": REPORT_SECONDS,
         "kiosk": None,
@@ -263,12 +264,12 @@ def agent_version(cfg: Config, frame: registry.FrameConfig) -> tuple[int, ...]:
 
 
 def hand_control(cfg: Config, frame: registry.FrameConfig) -> bool:
-    """Whether the frame's agent applies holds: kiosks whose latest report is from 0.5.0 or later."""
+    """Whether the frame's agent takes screen control: kiosks whose latest report is from 0.5.0 or later."""
     return frame.is_kiosk and bool(frame.agent_key) and agent_version(cfg, frame) >= HAND_CONTROL
 
 
 def too_old(frame: registry.FrameConfig) -> str:
-    return (f"{frame.name}'s agent can't turn the screen on or off by hand: "
+    return (f"{frame.name}'s agent can't turn the screen on or off or stop following the schedule: "
             f"that needs agent {'.'.join(map(str, HAND_CONTROL))} or later")
 
 
@@ -282,8 +283,9 @@ def hold(cfg: Config, frame: registry.FrameConfig) -> Optional[dict[str, Any]]:
 
 
 def set_hold(cfg: Config, frame: registry.FrameConfig, on: bool, until: Optional[float] = None) -> dict[str, Any]:
-    """Holds the screen on or off until `until` (a Unix time), or with None until the schedule next
-    changes; replaces any hold. Raises FrameError if the agent is too old or `until` has passed."""
+    """Turns the screen on or off until `until` (a Unix time), or with None until the schedule next
+    switches (while not following it, until it's released); replaces any hold.
+    Raises FrameError if the agent is too old or `until` has passed."""
     if not hand_control(cfg, frame):
         raise FrameError(too_old(frame))
     if until is not None and until <= time.time():
@@ -294,13 +296,25 @@ def set_hold(cfg: Config, frame: registry.FrameConfig, on: bool, until: Optional
 
 
 def clear_hold(cfg: Config, frame: registry.FrameConfig) -> None:
-    """Back to the schedule."""
+    """Back to the schedule; while not following it, the screen stays as it is."""
     if frame.hold:
         registry.set_hold(cfg, frame, None)
 
 
+def set_follow_schedule(cfg: Config, frame: registry.FrameConfig, follow: bool) -> None:
+    """Following, the night schedule and the dark room decide, at once: any hold goes.
+    Not following, the screen stays as it is until someone turns it on or off.
+    Raises FrameError if the agent is too old."""
+    if not hand_control(cfg, frame):
+        raise FrameError(too_old(frame))
+    if follow:
+        clear_hold(cfg, frame)
+    if frame.follow_schedule != follow:
+        registry.set_follow_schedule(cfg, frame, follow)
+
+
 def slideshow_control(cfg: Config, frame: registry.FrameConfig) -> bool:
-    """Whether the slideshow can be paused and moved from here: agents from 0.5.0, like hand control."""
+    """Whether the slideshow can be paused and moved from here: agents from 0.5.0, like screen control."""
     return hand_control(cfg, frame)
 
 
@@ -368,7 +382,31 @@ def slideshow(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
     return {"control": control, "paused": control and frame.paused, "showing": showing(cfg, frame) if control else None}
 
 
-WHY = {"schedule": "schedule", "dark": "the room is dark", "touch": "woken by a touch"}
+def _screen_text(on: Optional[bool], why: Optional[str], current: Optional[dict[str, Any]], pending: bool,
+                 follow: bool, schedule: Optional[dict[str, str]], zone: Optional[str]) -> str:
+    """The screen's state in a sentence, on the frame's clock."""
+    if pending:
+        return f"Turning {'on' if current['on'] else 'off'}…"
+    if on is None:
+        return "Not reported yet"
+    state = "On" if on else "Off"
+    if why == "hold":
+        if current and current["until"] is not None:
+            return f"{state}: set by you until {_when(current['until'], zone)}"
+        if follow and schedule:
+            return f"{state}: set by you until {next_switch(schedule, zone)}"
+        return f"{state}: set by you"
+    if why == "manual":
+        return f"{state}: not following the schedule"
+    if why == "touch" and on:
+        return "On for a few minutes: woken by a touch"
+    if why == "dark" and not on:
+        return "Off: the room is dark"
+    if why == "schedule" and not on:
+        return f"Off for the night until {schedule['on']}" if schedule else "Off for the night"
+    if why in ("on", "schedule") and on:
+        return f"On until {schedule['off']}" if schedule else "On"
+    return state
 
 
 def screen(cfg: Config, frame: registry.FrameConfig, health: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -379,31 +417,22 @@ def screen(cfg: Config, frame: registry.FrameConfig, health: Optional[dict[str, 
     on = reported.get("on") if isinstance(reported.get("on"), bool) else None
     why = reported.get("why") if isinstance(reported.get("why"), str) else None
     current = hold(cfg, frame)
-    state = None if on is None else ("On" if on else "Off")
-    reason = ""
-    schedule = registry.screen_for(cfg, frame)["schedule"]
-    zone = (health or {}).get("timezone")
-    if current and reported.get("hold") != current["id"]:
-        reason = f"turning {'on' if current['on'] else 'off'} once the frame checks in"
-    elif why == "hold":
-        if current and current["until"] is not None:
-            reason = f"set by you until {_when(current['until'], zone)}"
-        elif current and not schedule:
-            reason = "set by you until you go back to the schedule"
-        elif schedule:
-            reason = f"set by you until the schedule switches at {next_switch(schedule, zone)}"
-        else:
-            reason = "set by you until the schedule switches"
-    elif why in WHY and state:
-        reason = WHY[why]
-    text = ": ".join(filter(None, (state or "Not reported yet", reason)))
+    pending = bool(current and reported.get("hold") != current["id"])
+    settings = registry.screen_for(cfg, frame)
+    text = _screen_text(on, why, current, pending, frame.follow_schedule, settings["schedule"],
+                        (health or {}).get("timezone"))
     raw = reported.get("brightness")
     # Agents set percent * 255 / 100, so this gives back the percent that was set.
     brightness = round(raw * 100 / 255) if isinstance(raw, int) and not isinstance(raw, bool) and 0 <= raw <= 255 else None
     lux = reported.get("lux") if isinstance(reported.get("lux"), (int, float)) and not isinstance(reported.get("lux"), bool) else None
-    return {"on": on, "why": why, "hold": current, "hold_pending": bool(current and reported.get("hold") != current["id"]),
+    setting_auto = settings["brightness"] is None
+    mode = reported.get("brightness_mode")
+    return {"on": on, "why": why, "hold": current, "hold_pending": pending,
+            "follow_schedule": frame.follow_schedule,
+            "brightness_auto": mode == "auto" if mode in ("auto", "fixed") else setting_auto,
+            "brightness_setting_auto": setting_auto,
             "brightness": brightness, "lux": lux, "hand_control": hand_control(cfg, frame),
-            "state": state, "reason": reason, "text": text}
+            "state": None if on is None else ("On" if on else "Off"), "text": text}
 
 
 def _poke_url(cfg: Config, frame_id: str) -> Optional[str]:

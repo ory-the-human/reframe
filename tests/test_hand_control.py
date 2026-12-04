@@ -1,5 +1,6 @@
 """Holding a kiosk's screen on or off, its brightness, and the pings that bring changes at once. Run: python -m unittest"""
 
+import json
 import os
 import tempfile
 import time
@@ -104,9 +105,45 @@ class HandControlTest(unittest.TestCase):
         setting = config.FRAME_SETTING["screen_brightness"]
         self.assertEqual((setting.group, setting.applies, setting.name), ("Screen", "kiosk", "brightness"))
         page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
-        self.assertIn('name="screen_brightness" value="" min="1" max="100" placeholder="Frame&#39;s own"', page)
+        self.assertIn('name="screen_brightness" value="" min="1" max="100" placeholder="Automatic"', page)
+        self.assertIn("Leave empty for automatic brightness", page)
         web_frame = registry.add(self.cfg, "w", "web")
         self.assertNotIn("screen_brightness", self.client.get(f"/frames/{web_frame.id}").get_data(as_text=True))
+
+    def test_brightness_auto_is_an_empty_brightness_setting_until_the_frame_reports_its_mode(self):
+        self.report()
+        view = lambda: self.client.get(f"/api/v1/frames/{self.frame.id}").json["screen"]
+        both = lambda: (view()["brightness_auto"], view()["brightness_setting_auto"])
+        self.assertEqual(both(), (True, True))
+        self.client.patch(f"/api/v1/frames/{self.frame.id}", json={"settings": {"screen_brightness": 40}})
+        self.assertEqual(both(), (False, False))
+        self.client.patch(f"/api/v1/frames/{self.frame.id}", json={"settings": {"screen_brightness": None}})
+        self.assertEqual(both(), (True, True))
+        self.client.post("/settings", data={"screen_brightness": "60"})  # a server-wide default counts too
+        self.assertEqual(both(), (False, False))
+        # What the frame reports wins: someone changed it on the frame.
+        self.report(screen={"on": True, "brightness": 153, "brightness_mode": "auto"})
+        self.assertEqual(both(), (True, False))
+        self.client.post("/settings", data={"screen_brightness": ""})
+        self.report(screen={"on": True, "brightness": 153, "brightness_mode": "fixed"})
+        self.assertEqual(both(), (False, True))
+        self.report(screen={"on": True, "brightness_mode": "dim"})  # unknown: the setting
+        self.assertEqual(both(), (True, True))
+
+    def test_every_api_brightness_change_bumps_the_brightness_seq(self):
+        self.report()
+        path = f"/api/v1/frames/{self.frame.id}"
+        self.assertEqual(self.config()["screen"]["brightness_seq"], 0)
+        for n, value in enumerate((None, None, 50, 50, None), 1):
+            before = self.config()["version"]
+            self.assertEqual(self.client.patch(path, json={"settings": {"screen_brightness": value}}).status_code, 200)
+            after = self.config()
+            self.assertEqual(after["screen"]["brightness_seq"], n, value)
+            self.assertNotEqual(after["version"], before)  # so the frame is pinged and applies it again
+        self.client.patch(path, json={"settings": {"display_interval": 20}})
+        self.client.patch(path, json={"settings": {"screen_brightness": 0}})  # invalid: nothing saved
+        self.client.post(f"/frames/{self.frame.id}", data={"screen_brightness": "30"})
+        self.assertEqual(self.config()["screen"]["brightness_seq"], 5)
 
     # Holds
 
@@ -162,39 +199,108 @@ class HandControlTest(unittest.TestCase):
         self.assertIn("needs agent 0.5.0 or later", self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True))
 
     def test_the_frame_page_turns_the_screen_off_and_back_to_the_schedule(self):
-        self.report(screen={"on": True, "why": "schedule"})
+        self.report(screen={"on": True, "why": "on"})
         page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
         self.assertIn('<input type="hidden" name="to" value="off"><button class="btn ">Turn off</button>', page)
         self.assertIn('<input type="hidden" name="to" value="on"><button class="btn ">Turn on</button>', page)
         self.assertNotIn("Back to schedule", page)
-        self.assertIn("Schedule", page)
         self.client.post(f"/frames/{self.frame.id}/screen", data={"to": "off"})
         hold = self.fresh().hold
         self.assertFalse(hold["on"])
-        self.assertIn("Turning off once the frame checks in", self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True))
+        self.assertIn("Turning off…", self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True))
         self.report(screen={"on": False, "why": "hold", "hold": hold["id"]})
         page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
-        self.assertIn("Set by you until you go back to the schedule", page)
+        self.assertIn("Off: set by you", page)
         self.assertIn("Back to schedule", page)
         self.client.post(f"/frames/{self.frame.id}/screen", data={"to": "schedule"})
         self.assertIsNone(self.fresh().hold)
 
+    def test_the_frame_page_has_a_follow_schedule_switch(self):
+        self.report(screen={"on": True, "why": "on"})
+        page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
+        action = f'action="/frames/{self.frame.id}/screen/schedule" data-auto'
+        self.assertIn(action, page)
+        self.assertIn('name="follow" value="yes" checked', page)
+        # In the Screen group, above its settings.
+        self.assertLess(page.index("<h2>Screen</h2>"), page.index(action))
+        self.assertLess(page.index(action), page.index('name="screen_brightness"'))
+        self.assertNotIn("by hand", page)
+
+        self.client.post(f"/frames/{self.frame.id}/screen", data={"to": "off"})
+        self.client.post(f"/frames/{self.frame.id}/screen/schedule", data={"follow": "no"})
+        self.assertFalse(self.fresh().follow_schedule)
+        self.assertIsNotNone(self.fresh().hold)  # turning following off keeps the screen as it is
+        self.report(screen={"on": False, "why": "hold", "hold": self.fresh().hold["id"]})
+        page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
+        self.assertIn('name="follow" value="yes"><i>', page)  # unchecked
+        self.assertIn("Turn on</button>", page)
+        self.assertNotIn("Back to schedule", page)  # only while following
+
+        self.client.post(f"/frames/{self.frame.id}/screen/schedule", data={"follow": ["no", "yes"]})
+        self.assertTrue(self.fresh().follow_schedule)
+        self.assertIsNone(self.fresh().hold)
+        self.assertEqual(self.client.post(f"/frames/{self.frame.id}/screen/schedule", data={"follow": "maybe"}).status_code, 400)
+
+    def test_the_follow_schedule_switch_needs_agent_0_5_0(self):
+        self.report(agent_version=OLD, screen={"on": True, "why": "on"})
+        page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
+        self.assertNotIn("/screen/schedule", page)
+        self.client.post(f"/frames/{self.frame.id}/screen/schedule", data={"follow": "no"})
+        self.assertTrue(self.fresh().follow_schedule)
+        self.assertIn("needs agent 0.5.0 or later", self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True))
+
+    def text(self):
+        return agent.screen(self.cfg, self.fresh(), agent.health(self.cfg, self.fresh()))["text"]
+
     def test_screen_text_says_why(self):
-        self.report(screen={"on": True, "why": "schedule"})
-        self.assertEqual(agent.screen(self.cfg, self.fresh(), agent.health(self.cfg, self.frame))["text"], "On: schedule")
-        self.report(screen={"on": False, "why": "dark"})
-        self.assertEqual(agent.screen(self.cfg, self.fresh(), agent.health(self.cfg, self.frame))["text"], "Off: the room is dark")
-        hold = agent.set_hold(self.cfg, self.fresh(), False)
-        self.report(screen={"on": False, "why": "hold", "hold": hold["id"]})
-        frame = self.fresh()
-        frame.display["screen_schedule"] = "23:00-07:00"
-        registry.update(self.cfg, frame)
-        self.assertEqual(agent.screen(self.cfg, self.fresh(), agent.health(self.cfg, self.frame))["text"],
-                         "Off: set by you until the schedule switches at " + agent.next_switch({"off": "23:00", "on": "07:00"}, None))
-        frame.display.pop("screen_schedule")
-        registry.update(self.cfg, frame)
-        self.assertEqual(agent.screen(self.cfg, self.fresh(), agent.health(self.cfg, self.frame))["text"],
-                         "Off: set by you until you go back to the schedule")
+        zone = ZoneInfo("Europe/Amsterdam")
+        noon = datetime(2026, 12, 4, 12, 0, tzinfo=zone).timestamp()
+        report = lambda **screen: self.report(timezone="Europe/Amsterdam", screen=screen)
+        with mock.patch.object(agent.time, "time", return_value=noon):
+            self.assertEqual(self.text(), "Not reported yet")
+            report(on=True, why="on")
+            self.assertEqual(self.text(), "On")
+            frame = self.fresh()
+            frame.display["screen_schedule"] = "20:30-08:00"
+            registry.update(self.cfg, frame)
+            self.assertEqual(self.text(), "On until 20:30")
+            report(on=False, why="schedule")
+            self.assertEqual(self.text(), "Off for the night until 08:00")
+            report(on=False, why="dark")
+            self.assertEqual(self.text(), "Off: the room is dark")
+            report(on=True, why="touch")
+            self.assertEqual(self.text(), "On for a few minutes: woken by a touch")
+
+            hold = agent.set_hold(self.cfg, self.fresh(), True)
+            self.assertEqual(self.text(), "Turning on…")
+            report(on=True, why="hold", hold=hold["id"])
+            self.assertEqual(self.text(), "On: set by you until 20:30")
+            hold = agent.set_hold(self.cfg, self.fresh(), False, datetime(2026, 12, 4, 18, 0, tzinfo=zone).timestamp())
+            self.assertEqual(self.text(), "Turning off…")
+            report(on=False, why="hold", hold=hold["id"])
+            self.assertEqual(self.text(), "Off: set by you until 18:00")
+            hold = agent.set_hold(self.cfg, self.fresh(), False, datetime(2026, 12, 5, 18, 0, tzinfo=zone).timestamp())
+            report(on=False, why="hold", hold=hold["id"])
+            self.assertEqual(self.text(), "Off: set by you until Dec 05 18:00")  # not today
+
+            hold = agent.set_hold(self.cfg, self.fresh(), False)
+            agent.set_follow_schedule(self.cfg, self.fresh(), False)
+            report(on=False, why="hold", hold=hold["id"])
+            self.assertEqual(self.text(), "Off: set by you")
+            agent.clear_hold(self.cfg, self.fresh())
+            report(on=False, why="manual")
+            self.assertEqual(self.text(), "Off: not following the schedule")
+            report(on=True, why="manual")
+            self.assertEqual(self.text(), "On: not following the schedule")
+
+            # Following with no schedule, a hold lasts until it's released.
+            agent.set_follow_schedule(self.cfg, self.fresh(), True)
+            frame = self.fresh()
+            frame.display.pop("screen_schedule")
+            registry.update(self.cfg, frame)
+            hold = agent.set_hold(self.cfg, self.fresh(), False)
+            report(on=False, why="hold", hold=hold["id"])
+            self.assertEqual(self.text(), "Off: set by you")
 
     def test_the_next_switch_is_on_the_frames_clock(self):
         night = {"off": "23:00", "on": "07:00"}
@@ -214,8 +320,9 @@ class HandControlTest(unittest.TestCase):
         r = self.client.put(path, json={"on": False, "until": None})
         self.assertEqual((r.status_code, r.json["error"]["code"]), (409, "agent_too_old"))
         view = self.client.get(f"/api/v1/frames/{self.frame.id}").json["screen"]
-        self.assertEqual(view, {"on": True, "why": "schedule", "text": "On: schedule", "hold": None,
-                                "hold_pending": False, "brightness": None, "lux": None, "hand_control": False})
+        self.assertEqual(view, {"on": True, "why": "schedule", "text": "On", "hold": None, "hold_pending": False,
+                                "follow_schedule": True, "brightness_auto": True, "brightness_setting_auto": True, "brightness": None, "lux": None,
+                                "hand_control": False})
         self.report(screen={"on": True, "why": "schedule"})
         until = int(time.time()) + 3600
         r = self.client.put(path, json={"on": False, "until": until})
@@ -240,6 +347,67 @@ class HandControlTest(unittest.TestCase):
         self.assertEqual((r.status_code, r.json["error"]["code"]), (409, "no_agent"))
         self.assertIsNone(self.client.get(f"/api/v1/frames/{web_frame.id}").json["screen"])
         self.assertEqual(self.client.put("/api/v1/frames/nope/screen", json={"on": False}).status_code, 404)
+        r = self.client.put(f"/api/v1/frames/{web_frame.id}/screen/schedule", json={"follow": False})
+        self.assertEqual((r.status_code, r.json["error"]["code"]), (409, "no_agent"))
+        self.assertEqual(self.client.put("/api/v1/frames/nope/screen/schedule", json={"follow": False}).status_code, 404)
+
+    # Follow schedule
+
+    def test_follow_schedule_is_in_the_config(self):
+        self.report()
+        before = self.config()
+        self.assertIs(before["screen"]["follow_schedule"], True)
+        agent.set_follow_schedule(self.cfg, self.fresh(), False)
+        after = self.config()
+        self.assertIs(after["screen"]["follow_schedule"], False)
+        self.assertNotEqual(after["version"], before["version"])
+        # Kept in the frame's record, so it lasts across restarts.
+        self.assertFalse(registry.load_all(config.load())[0].follow_schedule)
+
+    def test_frames_saved_before_follow_schedule_follow_it(self):
+        path = registry.frames_file(self.cfg.data_dir)
+        data = json.loads(path.read_text())
+        del data["frames"][0]["follow_schedule"]
+        path.write_text(json.dumps(data))
+        self.assertTrue(self.fresh().follow_schedule)
+
+    def test_api_follows_the_schedule_or_not(self):
+        path = f"/api/v1/frames/{self.frame.id}/screen/schedule"
+        self.report(agent_version=OLD, screen={"on": True, "why": "on"})
+        r = self.client.put(path, json={"follow": False})
+        self.assertEqual((r.status_code, r.json["error"]["code"]), (409, "agent_too_old"))
+        self.assertTrue(self.fresh().follow_schedule)
+        self.report(screen={"on": True, "why": "on"})
+        for bad in ({}, {"follow": "no"}, {"follow": None}, {"follow": 0}, {"follow": False, "until": 1}):
+            self.assertEqual(self.client.put(path, json=bad).status_code, 400, bad)
+        self.assertEqual(self.client.put(path, data="[]", content_type="application/json").status_code, 400)
+
+        self.client.put(f"/api/v1/frames/{self.frame.id}/screen", json={"on": False, "until": None})
+        r = self.client.put(path, json={"follow": False})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertFalse(r.json["screen"]["follow_schedule"])
+        self.assertIsNotNone(r.json["screen"]["hold"])  # the screen stays as it is
+        r = self.client.put(path, json={"follow": False})  # again: nothing changes
+        self.assertEqual(r.status_code, 200)
+        r = self.client.put(path, json={"follow": True})
+        self.assertTrue(r.json["screen"]["follow_schedule"])
+        self.assertIsNone(r.json["screen"]["hold"])  # the schedule decides at once
+        self.assertIsNone(self.fresh().hold)
+
+    def test_while_not_following_a_hold_lasts_until_released(self):
+        self.report()
+        frame = self.fresh()
+        frame.display["screen_schedule"] = "23:00-07:00"
+        registry.update(self.cfg, frame)
+        agent.set_follow_schedule(self.cfg, self.fresh(), False)
+        hold = agent.set_hold(self.cfg, self.fresh(), True)
+        self.assertEqual(self.config()["screen"]["hold"], hold)
+        # Not removed by time passing; only by the agent, a release, or following again.
+        with mock.patch.object(agent.time, "time", return_value=time.time() + 7 * 86400):
+            self.assertEqual(self.config()["screen"]["hold"], hold)
+        self.client.delete(f"/api/v1/frames/{self.frame.id}/screen")
+        self.assertIsNone(self.fresh().hold)
+        self.assertFalse(self.fresh().follow_schedule)  # releasing a hold doesn't follow the schedule again
 
 
 class PokeTest(unittest.TestCase):
@@ -324,6 +492,13 @@ class PokeTest(unittest.TestCase):
         self.assertEqual(self.poked(lambda: self.client.delete(path)), ["a"])
         self.assertEqual(self.poked(lambda: self.client.delete(path)), [])
         self.assertEqual(self.poked(lambda: self.client.post(f"/frames/{self.a.id}/screen", data={"to": "on"})), ["a"])
+
+    def test_follow_schedule_pokes(self):
+        path = f"/api/v1/frames/{self.a.id}/screen/schedule"
+        self.assertEqual(self.poked(lambda: self.client.put(path, json={"follow": False})), ["a"])
+        self.assertEqual(self.poked(lambda: self.client.put(path, json={"follow": False})), [])
+        self.assertEqual(self.poked(lambda: self.client.put(path, json={"follow": True})), ["a"])
+        self.assertEqual(self.poked(lambda: self.client.post(f"/frames/{self.b.id}/screen/schedule", data={"follow": "no"})), ["b"])
 
     def test_screenshot_and_reboot_requests_poke(self):
         self.assertEqual(self.poked(lambda: self.client.post(f"/frames/{self.a.id}/screenshot")), ["a"])

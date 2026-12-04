@@ -41,8 +41,12 @@ class FrameConfig:
     kiosk: dict[str, Any] = field(default_factory=dict)
     # The secret the agent app on a kiosk frame uses to call this server (agent.py).
     agent_key: str = ""
-    # The screen held on or off by hand (agent.py): {"id", "on", "until"}, or None.
+    # The screen turned on or off by the owner (agent.py): {"id", "on", "until"}, or None.
     hold: Optional[dict[str, Any]] = None
+    # False: the screen ignores the night schedule and the dark room (agent.py).
+    follow_schedule: bool = True
+    # Counts API changes to screen_brightness, so the agent applies it again even when unchanged.
+    brightness_seq: int = 0
     # The owner paused the kiosk's slideshow (agent.py).
     paused: bool = False
 
@@ -183,6 +187,10 @@ def set_hold(cfg: Config, frame: FrameConfig, hold: Optional[dict[str, Any]]) ->
 
 def set_paused(cfg: Config, frame: FrameConfig, paused: bool) -> None:
     _set_field(cfg, frame, "paused", paused)
+
+
+def set_follow_schedule(cfg: Config, frame: FrameConfig, follow: bool) -> None:
+    _set_field(cfg, frame, "follow_schedule", follow)
 
 
 def _set_field(cfg: Config, frame: FrameConfig, name: str, value: Any) -> None:

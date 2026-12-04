@@ -182,7 +182,9 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
 
 def _screen_view(cfg: config.Config, frame: registry.FrameConfig, health: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     screen = agent.screen(cfg, frame, health)
-    return screen and {k: screen[k] for k in ("on", "why", "text", "hold", "hold_pending", "brightness", "lux", "hand_control")}
+    return screen and {k: screen[k] for k in ("on", "why", "text", "hold", "hold_pending", "follow_schedule",
+                                           "brightness_auto", "brightness_setting_auto", "brightness", "lux",
+                                           "hand_control")}
 
 
 def _slideshow_view(cfg: config.Config, frame: registry.FrameConfig) -> dict[str, Any]:
@@ -321,6 +323,9 @@ def frame_update(frame_id: str):
     fields = {k: _text(body, k) for k in ("name", "address", "folder") if k in body}
     values = {k: _setting_value(k, v) for k, v in settings.items()}
     web._change_frame(cfg, frame, fields, lambda: web._checked_settings(values))
+    if "screen_brightness" in values:
+        # The agent applies it again, even unchanged: the frame's brightness may have been changed on it.
+        frame.brightness_seq += 1
     registry.update(cfg, frame)
     return _one_frame(cfg, frame.id)
 
@@ -431,6 +436,19 @@ def screen_schedule(frame_id: str):
     cfg = config.load()
     agent.clear_hold(cfg, _agent_frame(cfg, frame_id))
     return _one_frame(cfg, frame_id)
+
+
+@bp.put("/frames/<frame_id>/screen/schedule")
+def screen_follow(frame_id: str):
+    cfg = config.load()
+    frame = _agent_frame(cfg, frame_id)
+    follow = _body("follow").get("follow")
+    if not isinstance(follow, bool):
+        raise ApiError(400, "follow must be true or false")
+    if not agent.hand_control(cfg, frame):
+        raise ApiError(409, agent.too_old(frame), "agent_too_old")
+    agent.set_follow_schedule(cfg, frame, follow)
+    return _one_frame(cfg, frame.id)
 
 
 @bp.post("/frames/<frame_id>/check")

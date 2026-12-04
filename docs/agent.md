@@ -6,7 +6,7 @@ adb hangs now and then until the frame is power-cycled.
 
 **Status:** the server side is done (settings, the two endpoints below, the health
 pages and CLI). The app (`agent/`) runs the screen schedule, dark-room sleep, the
-owner's hand control of the screen and brightness, slideshow control, the clock, the watchdog and health
+owner's screen control and brightness, slideshow control, the clock, the watchdog and health
 reports, and kiosk setup installs it.
 
 ## Building and releasing
@@ -45,11 +45,11 @@ when `$AGENT_KEYSTORE` is unset, so a missing key in CI fails the build.
 
 - **Screen:** turns the screen off and on following the frame's schedule and the
   room light (below), on the frame itself, also while the server is off. From agent
-  0.5.0 the owner can also turn it on or off themselves and set its brightness (see
-  "Hand control and pings").
+  0.5.0 the owner can also turn it on or off, stop it following the schedule and set
+  its brightness (see "Screen control and pings").
 - **Pings:** from agent 0.5.0 it listens on port 1993 for the server's ping and checks
   in at once, so changes, screenshots and reboots arrive within a second or two
-  (see "Hand control and pings").
+  (see "Screen control and pings").
 - **Watchdog:** checks every 30 s, on its own thread, and puts back:
   - the packages in `keep_disabled` (the frame's own app, on a Cozyla `com.cozyla.frame`), if they're turned on;
   - the agent and the kiosk on the firmware's keep-alive list (`keep_alive_setting`);
@@ -120,7 +120,7 @@ page's own address (`/show/<key>`) doesn't count, since the kiosk's waiting page
 ## Talking to the server
 
 The agent calls the server. The server only ever pings it, from agent 0.5.0, to
-make it call sooner (see "Hand control and pings"). Every request
+make it call sooner (see "Screen control and pings"). Every request
 carries the frame's agent key: `Authorization: Bearer <key>`. The key is written
 onto the frame at setup (`reframe agent FRAME` shows it, and the config, for
 testing by hand). A wrong or missing key gets `401`.
@@ -153,7 +153,8 @@ testing by hand). A wrong or missing key gets `401`.
 - `dark`: turn the screen off after the room has been below `dark_lux` for
   `dark_seconds`, and back on when it's lit again. Outside the schedule's hours the
   screen stays off whatever the light. A touch turns it on for 5 minutes at any time.
-- `hold` and `brightness` (from server 0.1.9): see "Hand control and pings".
+- `hold`, `follow_schedule`, `brightness` and `brightness_seq` (from server 0.1.9): see
+  "Screen control and pings".
 - `slideshow` (from server 0.1.9): `{"paused": false}`; see "Slideshow control".
 - `kiosk.settings` are the kiosk's `shared_prefs/user_settings.xml` keys and values
   (without its password); `kiosk` is `null` when the frame isn't a kiosk.
@@ -198,10 +199,11 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
 ```
 
 - `temperatures` in °C, by sensor name. `screen.why`: what decided the screen's
-  state (`schedule`, `dark`, `touch`, `on`, and from agent 0.5.0 `hold`).
+  state (`schedule`, `dark`, `touch`, `on`, and from agent 0.5.0 `hold` and `manual`).
   `screen.hold` and `screen.hold_ended` (from agent 0.5.0): the hold being applied and
-  the config's hold once it has ended, or `null`; see "Hand control and pings".
-  `screen.brightness` is the raw system value (0–255). `screen.width` and `screen.height` are
+  the config's hold once it has ended, or `null`; see "Screen control and pings".
+  `screen.brightness` is the raw system value (0–255), and `screen.brightness_mode`
+  (from agent 0.5.0) `auto` or `fixed`. `screen.width` and `screen.height` are
   the panel's size in pixels, with the status and navigation bars
   (`Display.getRealMetrics`), in the screen's current rotation; from the agent release
   after 0.4.4. The server fits photos and videos to the longer side unless the frame's
@@ -211,7 +213,7 @@ Once every `report_seconds`, as JSON, at most 64 KB. Every field is optional.
   characters), shown folded under it on the frame's page.
 - `local_port`: sent once the agent can serve the slideshow itself (below).
 - `events_port`: sent once the agent listens for the server's ping (from agent 0.5.0;
-  see "Hand control and pings").
+  see "Screen control and pings").
 - `slideshow` (from agent 0.5.0): what the slideshow page shows; see "Slideshow control".
 - `ip`: the frame's Wi-Fi IPv4 address (from agent 0.4.2). The server keeps the frame's adb
   address current from it, keeping the port (default 5555).
@@ -226,10 +228,11 @@ screen; at most one sample every 50 s, since reports come more often while thing
 change) and the last 50 fixes per frame in `/data/agents/<frame id>.json`. A frame
 counts as offline after 3 minutes without a report.
 
-## Hand control and pings (agent 0.5.0, server 0.1.9)
+## Screen control and pings (agent 0.5.0, server 0.1.9)
 
-The owner can turn a kiosk frame's screen on or off themselves and set its brightness,
-from the frame's page, the JSON API or Home Assistant. Changes, screenshots and reboots
+The owner can turn a kiosk frame's screen on or off, stop it following the schedule,
+and set its brightness or make it automatic, from the frame's page, the JSON API or
+Home Assistant. Changes, screenshots and reboots
 reach the frame within a second or two, because the server pings it.
 
 ### The ping: `POST http://<frame ip>:1993/v1/poke`
@@ -264,55 +267,71 @@ reach the frame within a second or two, because the server pings it.
 
   Pings to one frame within 300 ms are merged into one.
 
-### In the config: `screen.hold` and `screen.brightness`
+### In the config: `screen.hold`, `screen.follow_schedule` and `screen.brightness`
 
 ```json
 "screen": {
   "schedule": {"off": "23:00", "on": "07:00"},
   "dark": true, "dark_lux": 5, "dark_seconds": 30,
   "hold": {"id": "h-5f2a9c", "on": false, "until": null},
-  "brightness": 80
+  "follow_schedule": true,
+  "brightness": 80, "brightness_seq": 3
 }
 ```
 
-- `hold` is `null` when there's none. While a hold lasts, the screen is on or off as it
-  says, whatever the schedule and room light. A touch still wakes a screen held off,
-  for the usual 5 minutes.
-  - `until` is a Unix time, or `null` for "until the schedule next changes": the hold
+- `hold` is `null` when there's none. Turning the screen on or off lasts until the
+  schedule next switches: while a hold lasts, the screen is on or off as it says,
+  whatever the schedule and room light. A touch still wakes a screen turned off, for
+  the usual 5 minutes.
+  - `until` is a Unix time, or `null` for "until the schedule next switches": the hold
     ends at the first switch of the schedule (to its on or off hours) after the agent
-    first saw this hold. With no schedule, a `null` hold lasts until it's removed.
+    first saw this hold. With no schedule, or while not following it, a `null` hold
+    lasts until it's removed.
   - The agent remembers the ids of holds that have ended, across restarts, and never
     applies one again. It reports the end (below), and the server then removes the hold.
   - A new hold has a new `id`. Setting the same state again makes a new hold.
-- `brightness`: 1–100 percent of the panel's range, or `null` to leave the frame's own
-  brightness alone. The agent applies it when the value changes and at start, and turns
-  automatic brightness off while one is set. It doesn't fight changes made on the frame
-  until the value changes again.
-- Agents before 0.5.0 ignore both. The server offers hand control only for frames
-  whose agent reports 0.5.0 or later.
+- `follow_schedule` (missing means `true`): `false` means the frame ignores the night
+  schedule and the dark room until the owner turns it back on. The screen stays as it
+  is: with no hold the agent doesn't switch it at all, and a hold applies with no end at
+  schedule switches (an `until` time still ends it). When it goes back to `true`, the
+  agent decides from the schedule and the room light at once. The server removes any
+  hold in the same change, so the schedule decides.
+- `brightness`: 1–100 percent of the panel's range, or `null` for automatic brightness
+  (Android's own, which follows the room's light). The agent applies it at start and
+  whenever the value or `brightness_seq` changes. `brightness_seq` goes up with every
+  API change of the setting, even to the value it already has, so the owner can apply
+  it again after someone changed the brightness on the frame. In between, the agent
+  doesn't fight changes made on the frame.
+- Agents before 0.5.0 ignore all of these. The server offers screen control only for
+  frames whose agent reports 0.5.0 or later.
 
 ### In the report
 
 ```json
-"screen": {"on": false, "why": "hold", "hold": "h-5f2a9c", "hold_ended": null, "brightness": 204, …},
+"screen": {"on": false, "why": "hold", "hold": "h-5f2a9c", "hold_ended": null, "brightness": 204,
+           "brightness_mode": "fixed", …},
 "events_port": 1993
 ```
 
-- `why` can now also be `hold`.
+- `why` can now also be `hold`, and `manual`: not following the schedule, with no hold.
 - `hold` is the id of the hold being applied, or `null`.
 - `hold_ended` is the id of a hold that has ended, sent in every report until the config
   no longer has it.
-- `brightness` stays the raw system value (0–255).
+- `brightness` stays the raw system value (0–255). `brightness_mode` is `auto` or
+  `fixed` (Android's `screen_brightness_mode` 1 or 0), left out if the agent can't read it.
 
 ### On the server
 
 - A frame has at most one hold. Setting one replaces it. It's removed when the owner
-  goes back to the schedule, when the agent reports it ended, or when `until` has
-  passed.
+  goes back to the schedule or turns following the schedule back on, when the agent
+  reports it ended, or when `until` has passed.
+- `follow_schedule` is kept in the frame's record, like the hold, so it lasts across
+  restarts. A frame saved before it follows the schedule.
 - `screen_brightness` is a kiosk-only frame setting: a number from 1 to 100, or empty
-  for "the frame's own".
+  for automatic. Every `PATCH /api/v1/frames/<id>` that includes it adds one to the
+  frame's `brightness_seq` (kept in the frame's record).
 - Details of the server's side:
-  - Hand control is offered when the latest report's `agent_version` starts with a
+  - Screen control is offered when the latest report's `agent_version` starts with a
     version of 0.5.0 or later (`0.5.0`, `0.5.1-dev`). A local build must report such a
     version too.
   - `until` is stored as whole seconds. The server removes a hold whose `until` has
@@ -346,21 +365,26 @@ How agent 0.5.0 fills in what the above leaves open:
   set since boot (earlier than 2024), the agent applies holds but neither starts one's
   wait nor ends one.
 - **Switching:** a hold starting, ending or being removed switches the screen to what it
-  now should be, even if a hand change on the frame made it differ. A new hold also
+  now should be, even if a change made on the frame made it differ; except while not
+  following the schedule, when a hold ending leaves the screen as it is. Following the
+  schedule again also switches the screen to what it should be. The room light is
+  watched also while not following, so a room that has been dark long enough turns the
+  screen off at once. A new hold also
   ends a touch's 5 minutes from before it.
 - **Ended holds:** the last 20 ids are kept in the agent's prefs (`holds_ended`). The
   report's `hold_ended` is the config's hold when it's one of them.
 - **Brightness:** the percent maps to `round(percent × 255 / 100)` (80 → 204). The agent
   sets `screen_brightness_mode` 0 and `screen_brightness` with `settings put system`
-  as root, like its other system settings, at start and whenever the value changes,
-  retrying a failed write after a minute. Going back to `null` leaves the brightness
-  and the automatic mode as they are.
+  as root, like its other system settings; for `null` it sets `screen_brightness_mode`
+  1 and leaves the value alone. It does this at start (once it has a config) and
+  whenever the value or `brightness_seq` changes, retrying a failed write after a
+  minute.
 
 ## Slideshow control (agent 0.5.0, server 0.1.9)
 
 The frame says what its slideshow shows, and the owner can pause it, play it again and
 move it to the next or previous photo, from the frame's page, the JSON API or Home
-Assistant. Like hand control, the server offers this only for kiosk frames whose agent
+Assistant. Like screen control, the server offers this only for kiosk frames whose agent
 reports 0.5.0 or later, and the ping makes it take effect within a few seconds.
 
 ### In the config: `slideshow.paused`

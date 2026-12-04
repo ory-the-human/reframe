@@ -353,10 +353,17 @@ public class AgentService extends Service {
         return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1);
     }
 
+    /** "auto" or "fixed", as the frame has it now; null if unknown. */
+    private String brightnessMode() {
+        int mode = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, -1);
+        return mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC ? "auto"
+                : mode == Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL ? "fixed" : null;
+    }
+
     /** What the report says about the screen (apart from the light) and the slideshow, as one string to compare. */
     private String state() {
         return screen.isOn() + " " + screen.why + " " + screen.holdId + " " + screen.holdEnded + " " + brightness()
-                + " " + slideshow.state();
+                + " " + brightnessMode() + " " + slideshow.state();
     }
 
     private JSONObject report(JSONArray sending) throws Exception {
@@ -379,6 +386,8 @@ public class AgentService extends Service {
             s.put("lux_age_seconds", (SystemClock.elapsedRealtime() - screen.luxAt) / 1000);
         }
         s.put("brightness", brightness());
+        String mode = brightnessMode();
+        if (mode != null) s.put("brightness_mode", mode);
         // The panel's real size, with the status and navigation bars: the server sizes photos to it.
         DisplayMetrics size = new DisplayMetrics();
         ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(size);

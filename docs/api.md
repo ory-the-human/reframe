@@ -143,8 +143,9 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
     "time": "…", "timezone": "Europe/Amsterdam", "screen": {"on": true, "lux": 120.0},
     "foreground": "…", "adb": "off", "fixes": [{"at": 1764600000, "what": "restarted the kiosk"}]
   },
-  "screen": {"on": false, "why": "hold", "text": "Off: set by you until the schedule switches at 07:00",
+  "screen": {"on": false, "why": "hold", "text": "Off: set by you until 07:00",
              "hold": {"id": "h-5f2a9c", "on": false, "until": null}, "hold_pending": false,
+             "follow_schedule": true, "brightness_auto": false, "brightness_setting_auto": false,
              "brightness": 30, "lux": 120.0, "hand_control": true},
   "slideshow": {"control": true, "paused": false,
                 "showing": {"id": "AF1Qip….1280.jpg", "kind": "photo", "since": 1764700080, "url": "/api/v1/frames/f-3a9c01/showing"}},
@@ -170,19 +171,41 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
   before the first report. `online` is false after 3 minutes without a report.
 - `screen`: the screen of a frame with an agent; null for other frames.
   - `on` and `why`: the screen as the agent last reported it, or null before it does.
-    `why` is what decided it: `schedule`, `dark` (the room), `touch`, `hold` (held by
-    hand) or `on`.
-  - `text`: the same in a sentence, as the frame's page shows it.
+    `why` is what decided it: `schedule`, `dark` (the room), `touch`, `hold` (set by
+    you), `manual` (not following the schedule) or `on`.
+  - `text`: the same in a sentence, as the frame's page and the CLI show it, with
+    times on the frame's clock (the date only when it's not today):
+
+    | When | `text` |
+    |---|---|
+    | the schedule's night hours | `Off for the night until 08:00` |
+    | its day hours; with no schedule | `On until 20:30`; `On` |
+    | the room is dark | `Off: the room is dark` |
+    | a touch woke it | `On for a few minutes: woken by a touch` |
+    | turned on or off, until the schedule switches | `On: set by you until 20:30` |
+    | turned on or off until a time | `Off: set by you until 18:00` |
+    | turned on or off while not following the schedule | `Off: set by you` |
+    | not following the schedule | `On: not following the schedule` |
+    | the frame hasn't picked the change up yet | `Turning off…` |
+    | no report yet | `Not reported yet` |
+
   - `hold`: the screen turned on or off by you (below), or null. `until` is a Unix
-    time, or null for "until the schedule next changes".
+    time, or null for "until the schedule next switches".
   - `hold_pending`: true while the frame hasn't reported the current hold yet, which
     is usually a few seconds. Meanwhile `on` is still the frame's old state.
+  - `follow_schedule`: whether the frame follows the night schedule and the dark room
+    (below).
+  - `brightness_auto`: whether the frame has automatic brightness, as it last reported
+    it; before it does (or with agents before 0.5.0), whether `screen_brightness` is
+    empty. `brightness_setting_auto`: whether `screen_brightness` is empty, which is
+    what reframe asks the frame for.
   - `brightness`: the screen's brightness as the frame last reported it, 0–100 %, or
     null before it does. It's what the frame has, whether reframe set it (the
     `screen_brightness` setting) or someone changed it on the frame.
   - `lux`: the light in the room as the frame last reported it, or null for frames
     without a light sensor.
-  - `hand_control`: whether the screen can be held on or off: from agent 0.5.0.
+  - `hand_control`: whether the screen can be turned on or off and stop following the
+    schedule from here: from agent 0.5.0.
 - `slideshow`: the slideshow on a kiosk frame.
   - `control`: whether it can be paused and moved (below): kiosk frames from agent
     0.5.0. False for every other frame, and then `paused` is false and `showing` null.
@@ -268,7 +291,9 @@ are checked as on the frame's page, and nothing is saved if one is invalid (400)
 Returns the frame.
 
 `screen_brightness` sets a kiosk frame's brightness, from 1 to 100 (percent); `null`
-leaves the frame's own brightness alone. Agents before 0.5.0 ignore it.
+makes it automatic. Every PATCH that includes it makes the frame apply it again, even
+when it's the value it already has, so `null` turns automatic brightness back on after
+someone fixed the brightness on the frame. Agents before 0.5.0 ignore it.
 
 ### `PUT /api/v1/frames/<id>/screen` and `DELETE …/screen`
 
@@ -276,16 +301,29 @@ leaves the frame's own brightness alone. Agents before 0.5.0 ignore it.
 {"on": false, "until": 1764730000}
 ```
 
-`PUT` holds the screen on or off, whatever the schedule and room light, until `until`
-(a Unix time). Without `until`, or with `null`, the hold lasts until the schedule next
-switches the screen on or off; with no schedule, until it's removed. A touch still
-wakes a screen held off for 5 minutes. Setting a hold replaces the one before.
-`DELETE` goes back to the schedule. Both return the frame; the frame picks the change
-up within a few seconds.
+`PUT` turns the screen on or off, whatever the schedule and room light, until `until`
+(a Unix time). Without `until`, or with `null`, it lasts until the schedule next
+switches the screen on or off; with no schedule, or while not following it (below),
+until it's released. A touch still wakes a screen turned off for 5 minutes. A new one
+replaces the one before. `DELETE` releases it: back to the schedule, or while not
+following it, the screen stays as it is. Both return the frame; the frame picks the
+change up within a few seconds.
 
 Frames without an agent get a 409 `no_agent`, and frames whose agent is older than
 0.5.0 a 409 `agent_too_old` (see `screen.hand_control`). An `until` that has passed
 gets a 400 `invalid`.
+
+### `PUT /api/v1/frames/<id>/screen/schedule`
+
+```json
+{"follow": false}
+```
+
+`false`: the frame ignores the night schedule and the dark room until it's turned back
+on. The screen stays as it is; turning it on or off then lasts until it's released.
+`true`: the schedule and the room light decide again at once, and any screen turned
+on or off is released. It's kept across restarts (`screen.follow_schedule`). Returns
+the frame, with the same errors as `PUT …/screen`.
 
 ### `POST /api/v1/frames/<id>/slideshow`
 
