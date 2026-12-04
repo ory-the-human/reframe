@@ -291,6 +291,28 @@ reframe --help                          # all commands
 
 ### Home Assistant and scripts
 
+**The Home Assistant integration**
+([reframe-homeassistant](https://github.com/ory-the-human/reframe-homeassistant))
+makes every frame a device in Home Assistant:
+- the slideshow as a media player: pause, play, next and previous, with the photo on
+  screen as its picture;
+- the screen: on or off, Follow schedule, Automatic brightness and a brightness
+  slider, and its status ("Off for the night until 08:00");
+- the album and each frame's slideshow and screen settings;
+- screenshots, restart, light, temperature and when the frame was last seen;
+- for the server: sync, its status, and updates for kiosk frames' agent.
+
+Install it from HACS as a custom repository (type Integration), restart Home
+Assistant, then add reframe: Home Assistant usually finds it by itself (see
+Discovery below). It asks for an API token. Frames are added and removed in reframe;
+Home Assistant follows.
+
+**On a dashboard.** To show the slideshow on a Home Assistant dashboard, add a
+browser frame in reframe, copy its slideshow link from the frame's page, and put it
+in a Webpage card. If Home Assistant is on `https`, the browser won't load an `http`
+link inside it: open reframe over `https` too, or use the Picture entity card with
+the frame's *Now showing* image instead.
+
 reframe has a JSON API at `/api/v1` for Home Assistant and your own scripts
 ([docs/api.md](docs/api.md)).
 
