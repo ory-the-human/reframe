@@ -41,14 +41,15 @@ import java.util.TimeZone;
  * keeps the clock right, keeps the frame set up as reframe left it (Watchdog), and
  * reports the frame's health to the reframe server.
  *
- * It only ever calls the server (docs/agent.md), and keeps working on its last
- * config while the server is unreachable. Started at boot, and by reframe with the
+ * It calls the server (docs/agent.md), at once when the server pings it (EventServer),
+ * and keeps working on its last config while the server is unreachable. Started at boot, and by reframe with the
  * extras "server" (base URL) and "key" (the frame's agent key) to set it up.
  */
 public class AgentService extends Service {
     static final String TAG = "reframe-agent";
     private static final long CLOCK_SLACK_MS = 10 * 1000;
     private static final int HTTP_TIMEOUT_MS = 10 * 1000;
+    private static final long CHECK_IN_GAP_MS = 2 * 1000;  // at most one check-in this often on pings
 
     private HandlerThread thread, watchdogThread;
     private Handler handler, watchdogHandler;
@@ -64,6 +65,9 @@ public class AgentService extends Service {
     private Updater updater;
     private Mirror mirror;
     private LocalServer localServer;
+    private EventServer events;
+    private long lastCheckIn = -CHECK_IN_GAP_MS;  // elapsedRealtime
+    private boolean checkInPending;
 
     @Override
     public void onCreate() {
@@ -80,7 +84,7 @@ public class AgentService extends Service {
         } catch (Exception ignored) {
         }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
-        screen = new Screen(power);
+        screen = new Screen(power, prefs());
         // First: at boot the kiosk is already waiting for the slideshow.
         mirror = new Mirror(this);
         localServer = new LocalServer(mirror, new Wifi(this), screen);
@@ -177,6 +181,12 @@ public class AgentService extends Service {
             }
         }, Watchdog.CHECK_MS);
         new Thread(mirror, TAG + "-mirror").start();
+        events = new EventServer(new Runnable() {
+            public void run() {
+                poke();
+            }
+        });
+        events.start();
         handler.post(tick);
         Log.i(TAG, "agent " + version + " started");
     }
@@ -244,7 +254,35 @@ public class AgentService extends Service {
         }
     };
 
+    /** The server pinged: check in now, or when 2 s have passed since the last check-in. Pings meanwhile add nothing. */
+    private void poke() {
+        handler.post(new Runnable() {
+            public void run() {
+                if (checkInPending) return;
+                checkInPending = true;
+                handler.postDelayed(checkIn, Math.max(0, lastCheckIn + CHECK_IN_GAP_MS - SystemClock.elapsedRealtime()));
+            }
+        });
+    }
+
+    private final Runnable checkIn = new Runnable() {
+        public void run() {
+            checkInPending = false;
+            long now = SystemClock.elapsedRealtime();
+            nextReport = now + 1000L * (config == null ? 60 : config.optInt("report_seconds", 60));
+            mirror.wake();
+            try {
+                talkToServer();
+                // A new hold or brightness applies now rather than at the next tick.
+                screen.tick(config == null ? null : config.optJSONObject("screen"), SystemClock.elapsedRealtime());
+            } catch (Exception e) {
+                Log.e(TAG, "check-in failed", e);
+            }
+        }
+    };
+
     private void talkToServer() {
+        lastCheckIn = SystemClock.elapsedRealtime();
         String server = prefs().getString("server", null);
         String key = prefs().getString("key", null);
         if (server == null || key == null) return;
@@ -295,6 +333,9 @@ public class AgentService extends Service {
         JSONObject s = new JSONObject();
         s.put("on", screen.isOn());
         s.put("why", screen.why);
+        String hold = screen.holdId, ended = screen.holdEnded;
+        s.put("hold", hold == null ? JSONObject.NULL : hold);
+        s.put("hold_ended", ended == null ? JSONObject.NULL : ended);
         if (!Float.isNaN(screen.lux)) {
             s.put("lux", screen.lux);
             s.put("lux_age_seconds", (SystemClock.elapsedRealtime() - screen.luxAt) / 1000);
@@ -311,6 +352,7 @@ public class AgentService extends Service {
         r.put("fixes", sending);
         r.put("update_error", updater.error());
         if (mirror.ready()) r.put("local_port", LocalServer.PORT);
+        if (events.listening) r.put("events_port", EventServer.PORT);
         int ip = ((WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE)).getConnectionInfo().getIpAddress();
         if (ip != 0) r.put("ip", Formatter.formatIpAddress(ip));
         return r;
