@@ -434,6 +434,10 @@ def screen(cfg: Config, frame: registry.FrameConfig, health: Optional[dict[str, 
     lux = reported.get("lux") if isinstance(reported.get("lux"), (int, float)) and not isinstance(reported.get("lux"), bool) else None
     setting_auto = settings["brightness"] is None
     mode = reported.get("brightness_mode")
+    level = reported.get("brightness_level")
+    if mode == "auto" and isinstance(level, int) and not isinstance(level, bool) and 0 <= level <= 100:
+        # In automatic the setting keeps an old value; the backlight has the real one.
+        brightness = level
     return {"on": on, "why": why, "hold": current, "hold_pending": pending,
             "follow_schedule": frame.follow_schedule,
             "brightness_auto": mode == "auto" if mode in ("auto", "fixed") else setting_auto,

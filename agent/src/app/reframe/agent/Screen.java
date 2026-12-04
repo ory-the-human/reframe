@@ -108,6 +108,14 @@ final class Screen {
         return resolver == null ? -1 : Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, -1);
     }
 
+    /**
+     * The screen's real level, {source, percent}, or null. In automatic, Android doesn't write
+     * the level it picks to the brightness setting, so this is the way to know it.
+     */
+    Object[] level() {
+        return ScreenRules.level(Root.run(ScreenRules.LEVEL_COMMAND));
+    }
+
     /** "auto" or "fixed", as the frame has it now; null if unknown. */
     String brightnessMode() {
         int mode = resolver == null ? -1 : Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, -1);

@@ -97,6 +97,30 @@ final class ScreenRules {
         return brightnessSeq;
     }
 
+    /**
+     * Prints the screen's level as "source level max", as root: the first backlight in
+     * /sys/class/backlight, else the LCD's LED (MediaTek and others), else the level automatic
+     * brightness picked, from Android's display service (0-255).
+     */
+    static final String LEVEL_COMMAND =
+            "for b in /sys/class/backlight/*; do [ -r $b/brightness ] && echo backlight $(cat $b/brightness $b/max_brightness) && exit; done; "
+            + "l=/sys/class/leds/lcd-backlight; [ -r $l/brightness ] && echo leds $(cat $l/brightness $l/max_brightness) && exit; "
+            + "a=$(dumpsys display | grep -o 'mScreenAutoBrightness=[0-9]*' | head -1 | cut -d= -f2); [ -n \"$a\" ] && echo display $a 255";
+
+    /** {source, percent} from LEVEL_COMMAND's output, or null. */
+    static Object[] level(String out) {
+        if (out == null) return null;
+        String[] parts = out.trim().split("\\s+");
+        if (parts.length < 3) return null;
+        try {
+            int level = Integer.parseInt(parts[1]), max = Integer.parseInt(parts[2]);
+            if (max <= 0 || level < 0) return null;
+            return new Object[]{parts[0], Math.min(100, Math.round(level * 100f / max))};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** The brightness last applied (0 for automatic), or -1 before the first. */
     int appliedBrightness() {
         return brightness;
