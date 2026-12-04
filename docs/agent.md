@@ -235,8 +235,10 @@ reach the frame within a second or two, because the server pings it.
   round of the local slideshow. The report's reply brings a new `config_version`, a
   screenshot request or a reboot, as it does every minute.
 - The agent also checks in again, within the same rate limit, after any check-in that
-  brought a new config (that report still had the old state), and when a hold ends on
-  the frame. So the server sees the result of a change within a few seconds.
+  brought a new config (that report still had the old state), and whenever the screen's
+  state differs from the last report: it turned on or off, its `why` changed (a touch, the
+  dark, the schedule), a hold started or ended, or the brightness changed. So the server
+  sees the result of a change within a few seconds, wherever it came from.
 - **Rate limit:** at most one check-in every 2 seconds. Pokes that arrive in that window
   lead to a single check-in when it ends.
 - **No authentication:** a forged poke can only cause a check-in with the server the
