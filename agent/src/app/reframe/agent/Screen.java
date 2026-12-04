@@ -35,8 +35,6 @@ final class Screen {
     String why = "on";
     /** For the report: the hold being applied, and the config's hold if it has ended, or null. */
     volatile String holdId, holdEnded;
-    /** Runs when a hold ends here, so the server hears of it at once. */
-    Runnable onHoldEnded;
 
     Screen(PowerManager power, SharedPreferences prefs) {
         this.power = power;
@@ -131,7 +129,6 @@ final class Screen {
             lastWanted = null;
             // A touch from before doesn't outlast the owner's new choice.
             if (holdId != null) touchUntil = 0;
-            if (holdId == null && before.equals(holdEnded) && onHoldEnded != null) onHoldEnded.run();
         }
         return held;
     }

@@ -68,6 +68,7 @@ public class AgentService extends Service {
     private EventServer events;
     private long lastCheckIn = -CHECK_IN_GAP_MS;  // elapsedRealtime
     private boolean checkInPending;
+    private String reportedScreen;  // the screen's state in the last report sent
 
     @Override
     public void onCreate() {
@@ -85,11 +86,6 @@ public class AgentService extends Service {
         }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         screen = new Screen(power, prefs());
-        screen.onHoldEnded = new Runnable() {
-            public void run() {
-                poke();
-            }
-        };
         // First: at boot the kiosk is already waiting for the slideshow.
         mirror = new Mirror(this);
         localServer = new LocalServer(mirror, new Wifi(this), screen);
@@ -248,6 +244,8 @@ public class AgentService extends Service {
             long now = SystemClock.elapsedRealtime();
             try {
                 screen.tick(config == null ? null : config.optJSONObject("screen"), now);
+                // The screen changed here (a touch, the dark, a hold ending): tell the server now.
+                if (reportedScreen != null && !reportedScreen.equals(screenState())) poke();
                 if (now >= nextReport) {
                     nextReport = now + 1000L * (config == null ? 60 : config.optInt("report_seconds", 60));
                     talkToServer();
@@ -331,6 +329,15 @@ public class AgentService extends Service {
         Log.i(TAG, "config " + fresh.optString("version"));
     }
 
+    private int brightness() {
+        return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1);
+    }
+
+    /** What the report says about the screen, apart from the light, as one string to compare. */
+    private String screenState() {
+        return screen.isOn() + " " + screen.why + " " + screen.holdId + " " + screen.holdEnded + " " + brightness();
+    }
+
     private JSONObject report(JSONArray sending) throws Exception {
         JSONObject r = new JSONObject();
         r.put("agent_version", version);
@@ -339,6 +346,7 @@ public class AgentService extends Service {
         r.put("time", iso.format(new Date()));
         r.put("timezone", TimeZone.getDefault().getID());
         Stats.fill(r, ambient);
+        reportedScreen = screenState();
         JSONObject s = new JSONObject();
         s.put("on", screen.isOn());
         s.put("why", screen.why);
@@ -349,7 +357,7 @@ public class AgentService extends Service {
             s.put("lux", screen.lux);
             s.put("lux_age_seconds", (SystemClock.elapsedRealtime() - screen.luxAt) / 1000);
         }
-        s.put("brightness", Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1));
+        s.put("brightness", brightness());
         // The panel's real size, with the status and navigation bars: the server sizes photos to it.
         DisplayMetrics size = new DisplayMetrics();
         ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(size);
