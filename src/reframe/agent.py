@@ -232,6 +232,7 @@ def health(cfg: Config, frame: registry.FrameConfig) -> Optional[dict[str, Any]]
     return {
         "online": age < STALE_SECONDS,
         "age": age,
+        "reported_at": state["received_at"],
         "agent_version": report.get("agent_version"),
         "update_error": report.get("update_error"),
         "config_current": report.get("config_version") == agent_config(cfg, frame)["version"],

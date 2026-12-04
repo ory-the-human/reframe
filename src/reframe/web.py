@@ -17,7 +17,7 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from functools import wraps
-from typing import Any, Optional
+from typing import Any, Callable, Mapping, Optional
 from urllib.parse import urlparse
 
 import qrcode
@@ -76,7 +76,10 @@ def _protect() -> Optional[Response]:
     if request.path.startswith(("/show/", "/agent/")):
         return None
     password = os.environ.get("WEB_PASSWORD")
+    json_api = request.path.startswith("/api/")
     if password and request.endpoint not in ("login", "static") and not _authorized(password):
+        if json_api:
+            return api_error(401, "unauthorized", "Authentication required")
         if "text/html" in request.headers.get("Accept", ""):
             return redirect(url_for("login", next=request.full_path.rstrip("?") if request.method == "GET" else None))
         return Response("Authentication required", 401)
@@ -85,8 +88,17 @@ def _protect() -> Optional[Response]:
     if request.method == "POST":
         origin = request.headers.get("Origin") or request.headers.get("Referer")
         if origin and urlparse(origin).netloc != request.host:
+            if json_api:
+                return api_error(403, "cross_origin", "Cross-origin request rejected")
             return Response("Cross-origin request rejected", 403)
     return None
+
+
+def api_error(status: int, code: str, message: str) -> Response:
+    """The JSON API's error reply (api.py)."""
+    reply = jsonify(error={"code": code, "message": message})
+    reply.status_code = status
+    return reply
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -525,18 +537,24 @@ def backup_key_saved():
     return jsonify(ok=True)
 
 
+def _start_sync(album: Optional[str] = None) -> bool:
+    """Syncs every album, or just one, in the background; False if a sync is running."""
+    if _sync_lock.locked():
+        return False
+    threading.Thread(target=_run_sync, args=("album", album) if album else ("now",), daemon=True).start()
+    return True
+
+
 @app.post("/sync")
 def sync_now():
-    if not _sync_lock.locked():
-        threading.Thread(target=_run_sync, args=("now",), daemon=True).start()
+    if _start_sync():
         flash("Sync started.", "ok")
     return redirect(url_for("index"))
 
 
 @app.post("/albums/<album_id>/sync")
 def album_sync(album_id: str):
-    if not _sync_lock.locked():
-        threading.Thread(target=_run_sync, args=("album", album_id), daemon=True).start()
+    if _start_sync(album_id):
         flash("Sync started.", "ok")
     return redirect(url_for("album_page", album_id=album_id))
 
@@ -661,7 +679,13 @@ def _views(cfg: config.Config) -> dict[str, Any]:
     return g.views
 
 
-def _frame_status(frame: registry.FrameConfig, health: Optional[dict[str, Any]], synced: Optional[dict[str, Any]]) -> tuple[str, str]:
+def _frame_run(run: Optional[dict[str, Any]], frame: registry.FrameConfig) -> Optional[dict[str, Any]]:
+    """The frame's part of a sync run's summary."""
+    return next((r for r in run["frames"] if r["frame"] == frame.name), None) if run else None
+
+
+def _frame_status(frame: registry.FrameConfig, health: Optional[dict[str, Any]], synced: Optional[dict[str, Any]],
+                  ago: bool = True) -> tuple[str, str]:
     if frame.needs_kiosk:
         return "warn", "Needs kiosk setup"
     if synced and synced["error"]:
@@ -672,14 +696,16 @@ def _frame_status(frame: registry.FrameConfig, health: Optional[dict[str, Any]],
     if frame.agent_key:
         if not health:
             return "off", "No report yet"
-        return ("ok", "Online") if health["online"] else ("off", f"Offline, seen {agent.duration(health['age'])} ago")
+        if health["online"]:
+            return "ok", "Online"
+        return "off", f"Offline, seen {agent.duration(health['age'])} ago" if ago else "Offline"
     return ("ok", "Synced") if synced else ("off", "Not synced yet")
 
 
 def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[dict[str, Any]], counts: dict[str, int],
                 albums: list[dict[str, Any]]) -> dict[str, Any]:
     health = agent.health(cfg, frame) if frame.agent_key else None
-    synced = next((r for r in run["frames"] if r["frame"] == frame.name), None) if run else None
+    synced = _frame_run(run, frame)
     shot = agent.screenshot_file(cfg, frame.id)
     media = registry.web_media_dir(cfg.data_dir, frame.id)
     own = _first_image(media / m["name"] for m in web_frame.list_media(media))
@@ -747,27 +773,37 @@ def _show_album(frame: registry.FrameConfig, album: dict[str, str], show: bool, 
         frame.albums.append(album)
 
 
-def _settings_from_form() -> dict[str, str]:
-    """The frame settings a form carries, validated; settings it doesn't carry are left out."""
-    values = {}
-    for setting in config.FRAME_SETTINGS:
-        value = setting.from_form(request.form)
-        if value is not None:
-            error = setting.check(value)
-            if error:
-                raise frames.FrameError(error)
-            values[setting.key] = value
+def _checked_settings(values: dict[str, str]) -> dict[str, str]:
+    """Frame setting values by key, raising FrameError for the first invalid one."""
+    for key, value in values.items():
+        setting = config.FRAME_SETTING.get(key)
+        if setting is None:
+            raise frames.FrameError(f"no frame setting {key!r}")
+        error = setting.check(value)
+        if error:
+            raise frames.FrameError(error)
     return values
 
 
-def _frame_from_form(cfg: config.Config, frame: registry.FrameConfig) -> registry.FrameConfig:
+def _settings_from_form() -> dict[str, str]:
+    """The frame settings a form carries, validated; settings it doesn't carry are left out."""
+    return _checked_settings({s.key: v for s in config.FRAME_SETTINGS if (v := s.from_form(request.form)) is not None})
+
+
+def _change_frame(cfg: config.Config, frame: registry.FrameConfig, fields: Mapping[str, str],
+                  settings: Callable[[], dict[str, str]]) -> registry.FrameConfig:
+    """Sets the name, address and folder `fields` carries, then the validated `settings()`."""
     for field in ("name", "address", "folder"):
-        if field in request.form:
-            setattr(frame, field, request.form[field].strip())
-    frame.display.update(_settings_from_form())
+        if field in fields:
+            setattr(frame, field, fields[field].strip())
+    frame.display.update(settings())
     # Only values that differ from the default are the frame's own.
     frame.display = {k: v for k, v in frame.display.items() if v and v != cfg.defaults.get(k)}
     return frame
+
+
+def _frame_from_form(cfg: config.Config, frame: registry.FrameConfig) -> registry.FrameConfig:
+    return _change_frame(cfg, frame, request.form, _settings_from_form)
 
 
 def _frame_form(cfg: config.Config, frame: registry.FrameConfig):
@@ -800,25 +836,37 @@ def _profile(frame: registry.FrameConfig) -> profiles.Profile:
     return profiles.PROFILES.get(frame.kiosk.get("profile"), profiles.DEFAULT)
 
 
+def _new_frame(choice: str) -> registry.FrameConfig:
+    """An unsaved frame of one of the ADD_KINDS."""
+    return registry.FrameConfig(id="", name="", kind="cozyla_adb" if choice == "kiosk" else choice)
+
+
+def _add_frame(cfg: config.Config, frame: registry.FrameConfig, choice: str) -> registry.FrameConfig:
+    """Saves a new frame; a Cozyla frame then starts its kiosk setup. Raises FrameError."""
+    if choice == "kiosk":
+        _public_base(cfg)
+    added = registry.add(cfg, frame.name, frame.kind, address=frame.address, folder=frame.folder)
+    if choice == "kiosk":
+        _start_kiosk_job(cfg, added, deprovisioning=False)
+    return added
+
+
 @app.route("/frames/new", methods=["GET", "POST"])
 def frame_new():
     cfg = config.load()
     choice = request.values.get("kind", "kiosk")
     choice = choice if choice in ADD_KINDS else "kiosk"
-    frame = registry.FrameConfig(id="", name="", kind="cozyla_adb" if choice == "kiosk" else choice)
+    frame = _new_frame(choice)
     if request.method == "POST":
         try:
-            _frame_from_form(cfg, frame)
-            if choice == "kiosk":
-                _public_base(cfg)
-            added = registry.add(cfg, frame.name, frame.kind, address=frame.address, folder=frame.folder)
+            added = _add_frame(cfg, _frame_from_form(cfg, frame), choice)
         except frames.FrameError as e:
             flash(str(e), "error")
         else:
             if choice == "kiosk":
                 flash(f"Added {added.name}. Setting it up as a kiosk…", "ok")
-                return _start_kiosk(cfg, added, deprovisioning=False)
-            flash(f"Added {added.name}. It shows every album; pick some below to show only those.", "ok")
+            else:
+                flash(f"Added {added.name}. It shows every album; pick some below to show only those.", "ok")
             return redirect(url_for("frame_edit", frame_id=added.id))
     return render_template("frame_new.html", frame=frame, choice=choice, kinds=ADD_KINDS)
 
@@ -849,41 +897,52 @@ def _switched(name: str) -> bool:
     return request.form.getlist(name)[-1:] == ["yes"]
 
 
+def _set_albums(cfg: config.Config, frame: registry.FrameConfig, album_id: Optional[str], on: bool) -> None:
+    """Show every album (album_id None), or show or hide one. 404 for an album the
+    frame can't pick; FrameError when it can't be done now."""
+    albums, error = _album_choices(cfg, frame)
+    every = album_id is None
+    album = None if every else next((a for a in albums if a["id"] == album_id), None) or abort(404, f"no album {album_id!r}")
+    if error and not on and (every or not frame.albums):
+        # A list made now would leave out the albums the source didn't return.
+        raise frames.FrameError(f"Couldn't load albums from the source: {error}")
+    if album and not on and frame.album_ids == {album["id"]}:
+        raise frames.FrameError(f"{frame.name} shows only this album; turn on another album or Every album first.")
+    if every:
+        frame.albums = [] if on else albums
+    else:
+        _show_album(frame, album, on, albums)
+    registry.update(cfg, frame)
+    if on:
+        _schedule(album and album["id"])
+
+
 @app.post("/frames/<frame_id>/albums")
 def frame_albums(frame_id: str):
     """Show every album, or show or hide one; the frame and album pages both post here."""
     cfg = config.load()
     frame = _find_frame(cfg, frame_id)
-    back = request.referrer or url_for("frame_edit", frame_id=frame_id)
-    albums, error = _album_choices(cfg, frame)
     every = "every" in request.form
-    album = None if every else next((a for a in albums if a["id"] == request.form.get("album")), None) or abort(404)
-    on = _switched("every" if every else "show")
-    if error and not on and (every or not frame.albums):
-        # A list made now would leave out the albums the source didn't return.
-        flash(f"Couldn't load albums from the source: {error}", "error")
-    elif album and not on and frame.album_ids == {album["id"]}:
-        flash(f"{frame.name} shows only this album; turn on another album or Every album first.", "error")
-    else:
-        if every:
-            frame.albums = [] if on else albums
-        else:
-            _show_album(frame, album, on, albums)
-        registry.update(cfg, frame)
-        if on:
-            _schedule(album and album["id"])
-    return redirect(back)
+    try:
+        _set_albums(cfg, frame, None if every else request.form.get("album", ""), _switched("every" if every else "show"))
+    except frames.FrameError as e:
+        flash(str(e), "error")
+    return redirect(request.referrer or url_for("frame_edit", frame_id=frame_id))
+
+
+def _remove_frame(cfg: config.Config, frame_id: str) -> None:
+    registry.remove(cfg, frame_id)
+    _frame_checks.pop(frame_id, None)
 
 
 @app.post("/frames/<frame_id>/delete")
 def frame_delete(frame_id: str):
     cfg = config.load()
     try:
-        registry.remove(cfg, frame_id)
+        _remove_frame(cfg, frame_id)
     except frames.FrameError as e:
         flash(str(e), "error")
         return redirect(url_for("frame_edit", frame_id=frame_id))
-    _frame_checks.pop(frame_id, None)
     flash("Frame removed.", "ok")
     return redirect(url_for("index"))
 
@@ -912,14 +971,19 @@ def frame_screenshot_png(frame_id: str):
     return send_from_directory(path.parent, path.name, max_age=0)
 
 
-@app.post("/frames/<frame_id>/check")
-def frame_check(frame_id: str):
-    cfg = config.load()
+def _check_frame(cfg: config.Config, frame_id: str) -> dict[str, Any]:
+    """Whether this server can reach the frame; kept for its page."""
     try:
         frame = registry.find(frames.load_all(cfg), frame_id)
         _frame_checks[frame_id] = {"ok": True, "info": frames.build(cfg, frame).check()}
     except Exception as e:
         _frame_checks[frame_id] = {"ok": False, "error": str(e)}
+    return _frame_checks[frame_id]
+
+
+@app.post("/frames/<frame_id>/check")
+def frame_check(frame_id: str):
+    _check_frame(config.load(), frame_id)
     return redirect(url_for("frame_edit", frame_id=frame_id))
 
 
@@ -974,18 +1038,24 @@ def _kiosk_action(frame_id: str, deprovisioning: bool):
 
 
 def _start_kiosk(cfg: config.Config, frame: registry.FrameConfig, deprovisioning: bool):
+    try:
+        _start_kiosk_job(cfg, frame, deprovisioning)
+    except frames.FrameError as e:
+        flash(str(e), "error")
+    return redirect(url_for("frame_edit", frame_id=frame.id))
+
+
+def _start_kiosk_job(cfg: config.Config, frame: registry.FrameConfig, deprovisioning: bool) -> dict[str, Any]:
+    """Sets a Cozyla frame up as a kiosk, or restores it, in the background unless that's running
+    already; the job. Raises FrameError if frames can't be given this server's address."""
     if frame.kind != "cozyla_adb":
-        abort(400)
+        abort(400, "only Cozyla frames can be set up as kiosks")
     server = ""
     if not deprovisioning:
         if not frame.key:
             frame.key = secrets.token_urlsafe(18)
             registry.update(cfg, frame)
-        try:
-            server = _public_base(cfg)
-        except frames.FrameError as e:
-            flash(str(e), "error")
-            return redirect(url_for("frame_edit", frame_id=frame.id))
+        server = _public_base(cfg)
     with _kiosk_lock:
         running = _kiosk_jobs.get(frame.id)
         if not (running and not running.get("done")):
@@ -996,7 +1066,7 @@ def _start_kiosk(cfg: config.Config, frame: registry.FrameConfig, deprovisioning
                 "done": False,
             }
             threading.Thread(target=_run_kiosk_job, args=(cfg, frame, deprovisioning, server), daemon=True).start()
-    return redirect(url_for("frame_edit", frame_id=frame.id))
+        return _kiosk_jobs[frame.id]
 
 
 @app.get("/frames/<frame_id>/kiosk/status")
@@ -1131,3 +1201,6 @@ def serve(host: str, port: int) -> None:
     print(f"reframe web UI on http://{host}:{port}")
     # Waitress caps request bodies at 1 GiB; a few phone videos in one upload can be more.
     waitress_serve(app, host=host, port=port, threads=4, max_request_body_size=10 << 30)
+
+
+from . import api  # noqa: E402,F401  registers /api/v1 on app
