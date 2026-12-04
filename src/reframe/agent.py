@@ -20,8 +20,10 @@ import secrets
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator, Optional
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -379,15 +381,19 @@ def screen(cfg: Config, frame: registry.FrameConfig, health: Optional[dict[str, 
     current = hold(cfg, frame)
     state = None if on is None else ("On" if on else "Off")
     reason = ""
+    schedule = registry.screen_for(cfg, frame)["schedule"]
+    zone = (health or {}).get("timezone")
     if current and reported.get("hold") != current["id"]:
-        reason = f"turning {'on' if current['on'] else 'off'} by hand once the frame checks in"
+        reason = f"turning {'on' if current['on'] else 'off'} once the frame checks in"
     elif why == "hold":
         if current and current["until"] is not None:
-            reason = f"held by hand until {clock(current['until'])}"
-        elif current and not registry.screen_for(cfg, frame)["schedule"]:
-            reason = "held by hand until you go back to the schedule"
+            reason = f"set by you until {_when(current['until'], zone)}"
+        elif current and not schedule:
+            reason = "set by you until you go back to the schedule"
+        elif schedule:
+            reason = f"set by you until the schedule switches at {next_switch(schedule, zone)}"
         else:
-            reason = "held by hand until the schedule changes"
+            reason = "set by you until the schedule switches"
     elif why in WHY and state:
         reason = WHY[why]
     text = ": ".join(filter(None, (state or "Not reported yet", reason)))
@@ -510,6 +516,33 @@ ADB_STATES = {
     "connected": "on, in use",
     "off": "off until the frame is power-cycled",
 }
+
+
+def _zone(name: Optional[str]) -> Optional[ZoneInfo]:
+    """The frame's time zone, or None for the server's."""
+    try:
+        return ZoneInfo(name) if isinstance(name, str) and name else None
+    except (ValueError, KeyError, OSError):
+        return None
+
+
+def _when(at: float, zone_name: Optional[str], now: Optional[float] = None) -> str:
+    """'20:30' today in the frame's time zone, 'Dec 05 20:30' on another day."""
+    zone = _zone(zone_name)
+    then, today = datetime.fromtimestamp(at, zone), datetime.fromtimestamp(now or time.time(), zone)
+    return then.strftime("%H:%M" if then.date() == today.date() else "%b %d %H:%M")
+
+
+def next_switch(schedule: dict[str, str], zone_name: Optional[str], now: Optional[float] = None) -> str:
+    """Which of the schedule's times ('off' or 'on', as HH:MM) comes next on the frame's clock."""
+    local = datetime.fromtimestamp(now or time.time(), _zone(zone_name))
+    minute = local.hour * 60 + local.minute
+
+    def wait(hhmm: str) -> int:
+        h, m = map(int, hhmm.split(":"))
+        return (h * 60 + m - minute - 1) % 1440
+
+    return min((schedule["off"], schedule["on"]), key=wait)
 
 
 def clock(at: float) -> str:

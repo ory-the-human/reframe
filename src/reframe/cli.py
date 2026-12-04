@@ -234,7 +234,7 @@ def _show_frame(cfg: config.Config, f: registry.FrameConfig) -> None:
         print(f"{'brightness':>12}: {brightness}{own['brightness']}")
         if f.hold:
             until = agent.clock(f.hold["until"]) if f.hold["until"] else "the schedule changes"
-            print(f"{'held':>12}: {'on' if f.hold['on'] else 'off'} by hand until {until}")
+            print(f"{'held':>12}: {'on' if f.hold['on'] else 'off'}, set by you until {until}")
         print(f"{'kiosk':>12}: {f.kiosk.get('app')} {f.kiosk.get('app_version')}, plays {f.kiosk.get('start_url')}")
         print(f"{'':>12}  password: `reframe kiosk show {shlex.quote(f.name)}`")
         if f.kiosk.get("close_adb") is False:

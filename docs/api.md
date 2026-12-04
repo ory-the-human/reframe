@@ -143,7 +143,7 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
     "time": "…", "timezone": "Europe/Amsterdam", "screen": {"on": true, "lux": 120.0},
     "foreground": "…", "adb": "off", "fixes": [{"at": 1764600000, "what": "restarted the kiosk"}]
   },
-  "screen": {"on": false, "why": "hold", "text": "Off: held by hand until the schedule changes",
+  "screen": {"on": false, "why": "hold", "text": "Off: set by you until the schedule switches at 07:00",
              "hold": {"id": "h-5f2a9c", "on": false, "until": null}, "hold_pending": false,
              "brightness": 30, "lux": 120.0, "hand_control": true},
   "slideshow": {"control": true, "paused": false,
@@ -173,7 +173,7 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
     `why` is what decided it: `schedule`, `dark` (the room), `touch`, `hold` (held by
     hand) or `on`.
   - `text`: the same in a sentence, as the frame's page shows it.
-  - `hold`: the screen held on or off by hand (below), or null. `until` is a Unix
+  - `hold`: the screen turned on or off by you (below), or null. `until` is a Unix
     time, or null for "until the schedule next changes".
   - `hold_pending`: true while the frame hasn't reported the current hold yet, which
     is usually a few seconds. Meanwhile `on` is still the frame's old state.
