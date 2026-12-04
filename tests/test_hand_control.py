@@ -250,8 +250,8 @@ class HandControlTest(unittest.TestCase):
         self.client.post(f"/frames/{self.frame.id}/screen", data={"to": "off"})
         self.client.post(f"/frames/{self.frame.id}/screen/schedule", data={"follow": "no"})
         self.assertFalse(self.fresh().follow_schedule)
-        self.assertIsNotNone(self.fresh().hold)  # turning following off keeps the screen as it is
-        self.report(screen={"on": False, "why": "hold", "hold": self.fresh().hold["id"]})
+        self.assertIsNone(self.fresh().hold)  # turning following off keeps the screen as it is now
+        self.report(screen={"on": False, "why": "manual"})
         page = self.client.get(f"/frames/{self.frame.id}").get_data(as_text=True)
         self.assertIn('name="follow" value="yes"><i>', page)  # unchecked
         self.assertIn("Turn on</button>", page)
@@ -407,7 +407,8 @@ class HandControlTest(unittest.TestCase):
         r = self.client.put(path, json={"follow": False})
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         self.assertFalse(r.json["screen"]["follow_schedule"])
-        self.assertIsNotNone(r.json["screen"]["hold"])  # the screen stays as it is
+        # The screen stays as it is now: an earlier "off" mustn't switch a screen woken since.
+        self.assertIsNone(r.json["screen"]["hold"])
         r = self.client.put(path, json={"follow": False})  # again: nothing changes
         self.assertEqual(r.status_code, 200)
         r = self.client.put(path, json={"follow": True})

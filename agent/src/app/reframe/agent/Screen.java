@@ -113,8 +113,13 @@ final class Screen {
      * the level it picks to the brightness setting, so this is the way to know it.
      */
     Object[] level() {
-        return ScreenRules.level(Root.run(ScreenRules.LEVEL_COMMAND));
+        Object[] level = ScreenRules.level(Root.run(ScreenRules.LEVEL_COMMAND));
+        if (level != null) lastLevel = (Integer) level[1];
+        return level;
     }
+
+    /** The real level last read in automatic (percent), or -1: for the page, which polls too often to read it. */
+    volatile int lastLevel = -1;
 
     /** "auto" or "fixed", as the frame has it now; null if unknown. */
     String brightnessMode() {
