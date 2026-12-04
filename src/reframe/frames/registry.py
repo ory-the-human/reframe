@@ -41,6 +41,8 @@ class FrameConfig:
     kiosk: dict[str, Any] = field(default_factory=dict)
     # The secret the agent app on a kiosk frame uses to call this server (agent.py).
     agent_key: str = ""
+    # The screen held on or off by hand (agent.py): {"id", "on", "until"}, or None.
+    hold: Optional[dict[str, Any]] = None
 
     @property
     def is_kiosk(self) -> bool:
@@ -170,6 +172,14 @@ def update(cfg: Config, frame: FrameConfig) -> None:
     _default_port(frame)
     validate(frame)
     save_all(cfg, [frame if f.id == frame.id else f for f in frames])
+
+
+def set_hold(cfg: Config, frame: FrameConfig, hold: Optional[dict[str, Any]]) -> None:
+    """Saves only the hold, on a fresh copy, so a stale `frame` doesn't undo other edits."""
+    frame.hold = hold
+    fresh = find(load_all(cfg), frame.id)
+    fresh.hold = hold
+    update(cfg, fresh)
 
 
 def remove(cfg: Config, frame_id: str) -> None:

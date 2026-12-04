@@ -95,7 +95,7 @@ def _find(cfg: config.Config, frame_id: str) -> registry.FrameConfig:
 def _agent_frame(cfg: config.Config, frame_id: str) -> registry.FrameConfig:
     frame = _find(cfg, frame_id)
     if not frame.agent_key:
-        raise ApiError(409, f"{frame.name} has no agent: only kiosk frames take screenshots and reboot", "no_agent")
+        raise ApiError(409, f"{frame.name} has no agent: only kiosk frames have one", "no_agent")
     return frame
 
 
@@ -169,12 +169,18 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "last_sync": synced and {"finished": run["finished"], "error": synced["error"] or None, "note": synced["note"],
                                  "albums": synced["albums"]},
         "agent": health and {k: v for k, v in health.items() if k not in ("age", "history")},
+        "screen": _screen_view(cfg, frame, health),
         "screenshot": agent.screenshot(cfg, frame) if frame.agent_key else None,
         "reboot_requested": bool(frame.agent_key) and agent.requested(cfg, frame, "reboot"),
         "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow else None,
         "check": web._frame_checks.get(frame.id),
         "kiosk_job": _job(web._kiosk_jobs.get(frame.id)),
     }
+
+
+def _screen_view(cfg: config.Config, frame: registry.FrameConfig, health: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    screen = agent.screen(cfg, frame, health)
+    return screen and {k: screen[k] for k in ("on", "why", "text", "hold", "hand_control")}
 
 
 def _frames(cfg: config.Config, all_frames: list[registry.FrameConfig]) -> list[dict[str, Any]]:
@@ -342,6 +348,29 @@ def reboot(frame_id: str):
     cfg = config.load()
     agent.request(cfg, _agent_frame(cfg, frame_id), "reboot")
     return {"requested": True}, 202
+
+
+@bp.put("/frames/<frame_id>/screen")
+def screen_hold(frame_id: str):
+    cfg = config.load()
+    frame = _agent_frame(cfg, frame_id)
+    body = _body("on", "until")
+    on, until = body.get("on"), body.get("until")
+    if not isinstance(on, bool):
+        raise ApiError(400, "on must be true or false")
+    if until is not None and (isinstance(until, bool) or not isinstance(until, (int, float))):
+        raise ApiError(400, "until must be a Unix time or null")
+    if not agent.hand_control(cfg, frame):
+        raise ApiError(409, agent.too_old(frame), "agent_too_old")
+    agent.set_hold(cfg, frame, on, until)
+    return _one_frame(cfg, frame.id)
+
+
+@bp.delete("/frames/<frame_id>/screen")
+def screen_schedule(frame_id: str):
+    cfg = config.load()
+    agent.clear_hold(cfg, _agent_frame(cfg, frame_id))
+    return _one_frame(cfg, frame_id)
 
 
 @bp.post("/frames/<frame_id>/check")

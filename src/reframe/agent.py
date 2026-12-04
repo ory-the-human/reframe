@@ -5,19 +5,30 @@ frame's adb: it fetches its config and sends health reports, with the frame's ag
 key as a bearer token (docs/agent.md). Reports are kept per frame in
 /data/agents/<frame id>.json: the latest in full, a short history for charts, and
 the watchdog's recent fixes.
+
+The one call the other way is a ping, `poke`, asking an agent to check in now after a
+change it would otherwise only see at its next report.
 """
 
 import hashlib
 import ipaddress
 import json
+import logging
 import os
+import re
 import secrets
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
+import requests
+
+from . import updates
 from .config import Config
-from .frames import profiles, registry
+from .config import load as load_config
+from .frames import FrameError, profiles, registry
 from .frames.kiosk import KIOSK_PKG, agent_release, kiosk_settings
 from .store import read_json, write_json
 
@@ -31,6 +42,12 @@ FIX_DETAIL = 2000  # characters, e.g. the crash the slideshow check found
 LOCAL_HOST = "127.0.0.1"
 MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
 SCREEN_PX = (100, 16384)  # sane panel sides, in pixels
+HAND_CONTROL = (0, 5, 0)  # the first agent that applies holds and brightness
+POKE_PATH = "/v1/poke"
+POKE_MERGE = 0.3  # seconds: pokes to one frame within this go as one
+POKE_TIMEOUT = 2
+
+log = logging.getLogger(__name__)
 
 
 def _file(cfg: Config, frame_id: str) -> Path:
@@ -59,7 +76,7 @@ def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
     body: dict[str, Any] = {
         "api": API_VERSION,
         "frame": {"id": frame.id, "name": frame.name},
-        "screen": registry.screen_for(cfg, frame),
+        "screen": {**registry.screen_for(cfg, frame), "hold": hold(cfg, frame)},
         "report_seconds": REPORT_SECONDS,
         "kiosk": None,
         "keep_disabled": [],
@@ -84,8 +101,8 @@ def agent_config(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
 
 def home_url(cfg: Config, frame: registry.FrameConfig) -> str:
     """The kiosk's home: the agent's own copy once it reports it can serve one, else this server."""
-    port = ((load(cfg, frame.id) or {}).get("latest") or {}).get("local_port")
-    if isinstance(port, int) and not isinstance(port, bool):
+    port = _port(((load(cfg, frame.id) or {}).get("latest") or {}).get("local_port"))
+    if port:
         return f"http://{LOCAL_HOST}:{port}/show/{frame.key}"
     return frame.kiosk["start_url"]
 
@@ -102,6 +119,7 @@ def request(cfg: Config, frame: registry.FrameConfig, what: str) -> None:
     path = _request_file(cfg, frame.id, what)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch()
+    poke(cfg, frame)
 
 
 def requested(cfg: Config, frame: registry.FrameConfig, what: str) -> bool:
@@ -194,9 +212,14 @@ def _follow_ip(cfg: Config, frame_id: str, ip: Any) -> None:
 
 
 def save_report(cfg: Config, frame: registry.FrameConfig, report: dict[str, Any]) -> None:
+    """Keeps the report. Never pokes: the frame is checking in already."""
     now = time.time()
     if "ip" in report:
         _follow_ip(cfg, frame.id, report["ip"])
+    ended = report["screen"].get("hold_ended") if isinstance(report.get("screen"), dict) else None
+    current = hold(cfg, frame)
+    if current and ended == current["id"]:
+        registry.set_hold(cfg, frame, None)
     state = load(cfg, frame.id) or {}
     fixes = state.get("fixes", [])
     for fix in report.get("fixes") or []:
@@ -216,6 +239,151 @@ def save_report(cfg: Config, frame: registry.FrameConfig, report: dict[str, Any]
             "fixes": fixes[-FIXES:],
         },
     )
+
+
+def _port(value: Any) -> Optional[int]:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 65536 else None
+
+
+def agent_version(cfg: Config, frame: registry.FrameConfig) -> tuple[int, ...]:
+    """The version in the agent's latest report, like (0, 5, 0); () if unknown."""
+    text = ((load(cfg, frame.id) or {}).get("latest") or {}).get("agent_version")
+    match = re.match(r"\d+(\.\d+)*", text) if isinstance(text, str) else None
+    return updates.v(match[0]) if match else ()
+
+
+def hand_control(cfg: Config, frame: registry.FrameConfig) -> bool:
+    """Whether the frame's agent applies holds: kiosks whose latest report is from 0.5.0 or later."""
+    return frame.is_kiosk and bool(frame.agent_key) and agent_version(cfg, frame) >= HAND_CONTROL
+
+
+def too_old(frame: registry.FrameConfig) -> str:
+    return (f"{frame.name}'s agent can't turn the screen on or off by hand: "
+            f"that needs agent {'.'.join(map(str, HAND_CONTROL))} or later")
+
+
+def hold(cfg: Config, frame: registry.FrameConfig) -> Optional[dict[str, Any]]:
+    """The frame's hold, or None; one whose `until` has passed is removed."""
+    current = frame.hold
+    if current and current.get("until") is not None and current["until"] <= time.time():
+        registry.set_hold(cfg, frame, None)
+        return None
+    return current
+
+
+def set_hold(cfg: Config, frame: registry.FrameConfig, on: bool, until: Optional[float] = None) -> dict[str, Any]:
+    """Holds the screen on or off until `until` (a Unix time), or with None until the schedule next
+    changes; replaces any hold. Raises FrameError if the agent is too old or `until` has passed."""
+    if not hand_control(cfg, frame):
+        raise FrameError(too_old(frame))
+    if until is not None and until <= time.time():
+        raise FrameError("until: give a time in the future, or null for until the schedule changes")
+    new = {"id": "h-" + secrets.token_hex(3), "on": on, "until": None if until is None else int(until)}
+    registry.set_hold(cfg, frame, new)
+    return new
+
+
+def clear_hold(cfg: Config, frame: registry.FrameConfig) -> None:
+    """Back to the schedule."""
+    if frame.hold:
+        registry.set_hold(cfg, frame, None)
+
+
+WHY = {"schedule": "schedule", "dark": "the room is dark", "touch": "woken by a touch"}
+
+
+def screen(cfg: Config, frame: registry.FrameConfig, health: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """The screen as the frame last reported it, its hold and whether it takes one; None without an agent."""
+    if not frame.agent_key:
+        return None
+    reported = (health or {}).get("screen") or {}
+    on = reported.get("on") if isinstance(reported.get("on"), bool) else None
+    why = reported.get("why") if isinstance(reported.get("why"), str) else None
+    current = hold(cfg, frame)
+    state = None if on is None else ("On" if on else "Off")
+    reason = ""
+    if current and reported.get("hold") != current["id"]:
+        reason = f"turning {'on' if current['on'] else 'off'} by hand once the frame checks in"
+    elif why == "hold":
+        if current and current["until"] is not None:
+            reason = f"held by hand until {clock(current['until'])}"
+        elif current and not registry.screen_for(cfg, frame)["schedule"]:
+            reason = "held by hand until you go back to the schedule"
+        else:
+            reason = "held by hand until the schedule changes"
+    elif why in WHY and state:
+        reason = WHY[why]
+    text = ": ".join(filter(None, (state or "Not reported yet", reason)))
+    return {"on": on, "why": why, "hold": current, "hand_control": hand_control(cfg, frame),
+            "state": state, "reason": reason, "text": text}
+
+
+def _poke_url(cfg: Config, frame_id: str) -> Optional[str]:
+    report = (load(cfg, frame_id) or {}).get("latest") or {}
+    port = _port(report.get("events_port"))
+    try:
+        ip = ipaddress.IPv4Address(str(report.get("ip")))
+    except ValueError:
+        return None
+    return f"http://{ip}:{port}{POKE_PATH}" if port else None
+
+
+_pokes: dict[str, threading.Timer] = {}
+_pokes_lock = threading.Lock()
+
+
+def poke(cfg: Config, frame: registry.FrameConfig) -> None:
+    """Asks the frame's agent to check in now, from a background thread (docs/agent.md)."""
+    url = _poke_url(cfg, frame.id)
+    if not url:
+        return
+    with _pokes_lock:
+        if frame.id in _pokes:
+            return
+        # Not a daemon, so the CLI sends its pokes before it exits.
+        _pokes[frame.id] = timer = threading.Timer(POKE_MERGE, _send_poke, (frame.id, url))
+    timer.start()
+
+
+def _send_poke(frame_id: str, url: str) -> None:
+    with _pokes_lock:
+        _pokes.pop(frame_id, None)
+    try:
+        requests.post(url, timeout=POKE_TIMEOUT)
+    except requests.RequestException as e:
+        log.debug("poke %s: %s", url, e)
+
+
+def states(cfg: Config) -> dict[str, str]:
+    """A fingerprint of what each agent fetches (its config and slideshow settings), by frame id."""
+    found = {}
+    for f in registry.load_all(cfg):
+        if not f.agent_key:
+            continue
+        try:
+            fetched = [agent_config(cfg, f)["version"], registry.display_for(cfg, f)]
+        except Exception as e:
+            # A frame half set up: never worth failing the change that's being made.
+            log.debug("agent state of %s: %s: %s", f.id, type(e).__name__, e)
+            continue
+        found[f.id] = hashlib.sha256(json.dumps(fetched, sort_keys=True).encode()).hexdigest()
+    return found
+
+
+def poke_changed(cfg: Config, before: dict[str, str]) -> None:
+    """Pokes each frame whose fingerprint differs from `before`."""
+    after = states(cfg)
+    for f in registry.load_all(cfg):
+        if f.id in after and after[f.id] != before.get(f.id):
+            poke(cfg, f)
+
+
+@contextmanager
+def poking_changes() -> Iterator[None]:
+    """Pokes the frames that have something new for their agent after the block."""
+    before = states(load_config())
+    yield
+    poke_changed(load_config(), before)
 
 
 def health(cfg: Config, frame: registry.FrameConfig) -> Optional[dict[str, Any]]:

@@ -33,6 +33,7 @@ class Setting:
     range: tuple[int, int] = (0, 0)
     unit: str = ""
     hint: str = ""
+    placeholder: str = ""  # for an empty number; "Auto" if there's no default
 
     @property
     def name(self) -> str:
@@ -112,6 +113,8 @@ FRAME_SETTINGS = (
             hint="It comes back on when the room is lit; a touch wakes it for 5 minutes"),
     Setting("screen_dark_lux", "Dark is below", "number", "5", "Screen", "kiosk", range=(0, 1000), unit="lux"),
     Setting("screen_dark_seconds", "Dark for at least", "number", "30", "Screen", "kiosk", range=(5, 3600), unit="seconds"),
+    Setting("screen_brightness", "Brightness", "number", "", "Screen", "kiosk", range=(1, 100), unit="%",
+            hint="Leave empty to keep the frame's own brightness. From agent 0.5.0", placeholder="Frame's own"),
 )
 FRAME_SETTING = {s.key: s for s in FRAME_SETTINGS}
 

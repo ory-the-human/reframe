@@ -103,7 +103,7 @@
 
 {% if f.is_kiosk %}
 {% call group("Health") %}
-  {{ health_rows(h) }}
+  {{ health_rows(h, view.screen, url_for('frame_screen', frame_id=f.id)) }}
   {% call row("Screenshot", "Requested, waiting for the frame" if screenshot.requested else ("Taken " ~ clock(screenshot.at) if screenshot.at else "Arrives within a minute; black while the screen is off")) %}
     {{ button("Take screenshot", action=url_for('frame_screenshot', frame_id=f.id)) }}
   {% endcall %}
