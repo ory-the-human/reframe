@@ -44,9 +44,10 @@ a client can tell a revoked token from a good one.
 - **Times** are Unix timestamps in seconds.
 - **Polling.** `GET /api/v1/state` returns everything in one reply. Every JSON GET
   reply has an `ETag`. Send it back as `If-None-Match`, and you get a bare `304` while
-  nothing has changed. Kiosk frames report once a minute, and also each time their
-  slideshow shows a new photo (from agent 0.5.0); each report changes the state, so with
-  kiosk frames most polls still get a full reply.
+  nothing has changed. Kiosk frames report once a minute, and at once when something
+  changes that you'd wait for (the screen, a pause, a next or previous). Each report
+  changes the state, so with kiosk frames about one poll a minute per frame gets a full
+  reply.
 
 ## Discovery
 
@@ -191,6 +192,8 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
     `id` is the file's name on the frame, `kind` is `photo` or `video`, `since` when it
     came on screen (a Unix time) and `url` the image (below). It stays as it was while
     the screen is off or the frame is offline; check `screen` and `agent.online`.
+    Frames report a new photo with their once-a-minute report, so it can be up to a
+    minute behind the screen; after a next or previous it's there within seconds.
 - `screenshot`: when the last screenshot arrived, and whether one has been asked
   for. Null for frames without an agent.
 - `check`: the result of the last connection check since the server started.

@@ -13,6 +13,7 @@ final class Slideshow {
     static final int KEEP_IDS = 50;
     // Before this the clock hasn't been set since boot.
     static final long CLOCK_SET_S = 1704067200L;  // 2024-01-01
+    static final long FOLLOW_MS = 15 * 1000;  // after a next or previous, how long the new item makes a check-in
 
     /** The owner's pause, from the config. */
     volatile boolean paused;
@@ -22,6 +23,10 @@ final class Slideshow {
     private String showingId, kind;
     private long since;
     private Boolean pagePaused;
+    // The item that came on screen after the owner's last next or previous: only that one
+    // makes the agent check in. Others wait for the minute's report.
+    private String followed;
+    private long followUntil;
 
     /** A next or previous from the server; one already seen, or of another kind, is ignored. Times here are elapsedRealtime. */
     synchronized void add(String id, String action, long nowMs) {
@@ -39,6 +44,7 @@ final class Slideshow {
             if (nowMs - Long.parseLong(a[2]) < ACTION_MS) out.add(new String[]{a[0], a[1]});
         }
         actions.clear();
+        if (!out.isEmpty()) followUntil = nowMs + FOLLOW_MS;
         return out;
     }
 
@@ -54,6 +60,10 @@ final class Slideshow {
             return;
         }
         if (id.equals(showingId) && kind.equals(this.kind)) return;
+        if (nowMs < followUntil) {
+            followed = id;
+            followUntil = 0;
+        }
         showingId = id;
         this.kind = kind;
         since = sinceS >= CLOCK_SET_S ? sinceS : nowMs / 1000;
@@ -76,8 +86,11 @@ final class Slideshow {
         return pagePaused;
     }
 
-    /** What the report says, as one string to compare. */
+    /**
+     * What should make the agent check in when it changes: the page's pause, and the item the
+     * owner moved to. A photo changing by itself doesn't: the minute's report carries it.
+     */
     synchronized String state() {
-        return showingId + " " + kind + " " + since + " " + pagePaused;
+        return pagePaused + " " + followed;
     }
 }
