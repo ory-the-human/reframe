@@ -30,7 +30,7 @@ from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_te
 from markupsafe import Markup
 from PIL import Image, ImageOps
 
-from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, tokens, updates, video, viewers
+from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, timeline, tokens, updates, video, viewers
 from .frames import kiosk, profiles, registry
 from .frames import web as web_frame
 from .sources import local, share_link
@@ -1140,7 +1140,7 @@ def frame_screen_follow(frame_id: str):
 
 @app.post("/frames/<frame_id>/slideshow")
 def frame_slideshow(frame_id: str):
-    """Pause, play, next or previous on a kiosk's slideshow."""
+    """Pause, play, next or previous on a kiosk's or Home Assistant frame's slideshow."""
     cfg = config.load()
     frame = _find_frame(cfg, frame_id)
     try:
@@ -1306,9 +1306,13 @@ def slideshow_playlist(key: str):
 
 
 def _playlist(cfg: config.Config, frame: registry.FrameConfig) -> dict[str, Any]:
-    media = web_frame.list_media(registry.web_media_dir(cfg.data_dir, frame.id))
+    media_dir = registry.web_media_dir(cfg.data_dir, frame.id)
+    media = web_frame.list_media(media_dir)
     taken = sync.taken(cfg, frame.id)
     playlist = {"display": frames.display_for(cfg, frame), "page_version": PAGE_VERSION, "items": [{**m, "taken": taken.get(m["name"])} for m in media]}
+    if frame.kind == "ha":
+        playlist["timeline"] = {**timeline.state(cfg, frame),
+                                "slides": timeline.slides(frame.id, media_dir, media, playlist["display"])}
     if frame.is_kiosk and updates.hint(cfg):
         # The kiosk may play the agent's local copy, so give the server's address as frames see it.
         url = urlparse(frame.kiosk.get("start_url") or cfg.public_url)

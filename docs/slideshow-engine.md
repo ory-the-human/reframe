@@ -41,6 +41,7 @@ Options:
 | `onPlaylist(data)` | | Called with each playlist before the engine applies it (the page reads `agent`, `update` and `page_version`). |
 | `onDisplay(display)` | | Called when the display settings change, and with the first playlist. |
 | `beforeAdvance()` | | Called before each move to the next slide; returning true stops it (the page reloads itself for a new version). |
+| `control(action)` | | Timeline mode (below): moves the frame's timeline on the server (`pause`, `play`, `next`, `previous`), as a promise. The engine fetches the playlist again once it's done. |
 
 The last four are hooks the slideshow page uses for the kiosk's agent and its
 settings panel; a card doesn't need them.
@@ -52,14 +53,23 @@ The playlist's `display` has `interval` (seconds), `layout` (`pair` or `single`)
 playlist can't be fetched, the engine says so and tries again every 10 s; after that a
 failed fetch keeps what it has.
 
+**Timeline mode.** When the playlist has a `timeline` (Home Assistant frames, see
+[api.md](api.md)), the engine shows the slide the timeline is on instead of keeping its
+own queue: it works out where the timeline is from the clock (corrected by the
+timeline's `now`), shows that slide, and wakes up when the next one is due. Every
+screen showing the frame shows the same slide, and a screen that joins partway starts a
+video partway. Pairs come from the timeline's slides, stacked on a portrait screen. The
+pause comes from `paused_at`; `next()`, `previous()`, `pause(on)` and swipes call
+`control` instead of moving by themselves.
+
 Controls returned:
 
 | | |
 |---|---|
 | `stop()` | Stops the timers, the playlist fetches and any video, and removes what it added to `root`. |
-| `next()`, `previous()` | Move one slide, as a swipe does. `previous()` goes back through up to 50 slides. |
-| `pause(on)` | Pauses (true) or plays: no moving on, and a video stands still. |
-| `sleep(off)` | For a screen that's off (true): no moving on, and a playing video gives way to a photo, so nothing plays sound in the dark. |
+| `next()`, `previous()` | Move one slide, as a swipe does. `previous()` goes back through up to 50 slides. In timeline mode they ask `control`. |
+| `pause(on)` | Pauses (true) or plays: no moving on, and a video stands still. In timeline mode it asks `control`. |
+| `sleep(off)` | For a screen that's off (true): no moving on, and a playing video gives way to a photo, so nothing plays sound in the dark. In timeline mode it also suits a hidden card: it stops, and on waking goes to where the timeline is now. |
 | `refresh()` | Fetches the playlist now; returns a promise. |
 | `display()` | The display settings in use, or null before the first playlist. |
 

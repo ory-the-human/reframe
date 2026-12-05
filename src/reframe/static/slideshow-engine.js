@@ -58,6 +58,13 @@ function start(root, options) {
   var paused = false;   // paused by the owner: no timer, a video stands still
   var stopped = false;
   var retryTimer = null;
+  // A Home Assistant frame's shared timeline ({start, paused_at, slides}, seconds): the slide on
+  // screen follows from the clock, so every screen showing the frame shows the same one.
+  var tl = null;
+  var tlKey = null;      // what the timeline was, to tell when it changes
+  var shownKey = null;   // the names on the slide on screen, in timeline mode
+  var clockOffset = 0;   // the server's clock minus ours, in ms
+  var lastNow = null;
 
   // Orientation: "auto" follows the box. A fixed choice that doesn't match rotates the
   // picture, for screens mounted sideways.
@@ -181,6 +188,7 @@ function start(root, options) {
 
   function showVideo(item) {
     var my = seq;
+    var timed = !!tl;  // the timeline moves on, and says where in the video to start
     var video = doc.createElement("video");
     video.poster = NO_POSTER;
     video.preload = "auto";
@@ -189,19 +197,23 @@ function start(root, options) {
     video.itemName = item.name;
     video.playsInline = true;
     video.taken = item.taken;
-    video.onended = function () { schedule(0); };
-    video.onerror = function () { if (my === seq) schedule(0); };
+    video.onended = function () { if (!timed) schedule(0); };
+    video.onerror = function () { if (my === seq && !timed) schedule(0); };
     // Keep the photo on screen until the video's first frame is ready.
     var shown = false;
     function reveal() {
       if (shown) return;
       shown = true;
       if (my !== seq || asleep || stopped) { video.removeAttribute("src"); video.load(); return; }
+      if (timed) {
+        var w = where();
+        if (w && w.into > 0.5) { try { video.currentTime = w.into; } catch (e) { /* not seekable yet */ } }
+      }
       show([video], false);
       if (paused) video.pause(); else video.play().catch(function () {});
     }
     video.addEventListener("loadeddata", reveal);
-    schedule(MAX_VIDEO_MS);
+    if (!timed) schedule(MAX_VIDEO_MS);
     mediaUrl(item).then(function (url) {
       if (my !== seq || stopped) return;
       setTimeout(reveal, 3000);
@@ -237,6 +249,7 @@ function start(root, options) {
 
   function advance() {
     if (stopped || !display) return;
+    if (tl) { tick(); return; }
     if (o.beforeAdvance && o.beforeAdvance()) return;
     if (pos < history.length - 1) { go(pos + 1); return; }
     var my = ++seq;
@@ -277,7 +290,95 @@ function start(root, options) {
     if (pos > 0) go(pos - 1);
   }
 
+  function next() { if (tl) control("next"); else advance(); }
+  function previous() { if (tl) control("previous"); else back(); }
+
+  // Timeline mode: where the timeline is now, as {index, into, left} (seconds), or null.
+  function where() {
+    var slides = tl.slides || [], total = 0, i;
+    for (i = 0; i < slides.length; i++) total += slides[i].seconds;
+    if (!slides.length || total <= 0) return null;
+    var at = ((tl.paused_at != null ? tl.paused_at : (Date.now() + clockOffset) / 1000) - tl.start) % total;
+    if (at < 0) at += total;
+    for (i = 0; i < slides.length; i++) {
+      if (at < slides[i].seconds) return { index: i, into: at, left: slides[i].seconds - at };
+      at -= slides[i].seconds;
+    }
+    return { index: slides.length - 1, into: 0, left: slides[slides.length - 1].seconds };
+  }
+
+  function showSlide(slide) {
+    var my = ++seq;
+    var list = slide.items.map(byName).filter(Boolean);
+    if (!list.length) return;
+    if (list[0].type === "video") {
+      // With the screen off, keep the photo on screen: a video could play its sound in the dark.
+      if (!asleep) showVideo(list[0]);
+      return;
+    }
+    Promise.all(list.map(loadImage)).then(function (imgs) {
+      if (my !== seq || stopped) return;
+      imgs = imgs.filter(Boolean);
+      // Two photos: side by side on a landscape screen, stacked on a portrait one.
+      if (imgs.length) show(imgs, imgs.length > 1 && targetIsPortrait());
+    });
+  }
+
+  // Show the slide the timeline is on, if it isn't already, and wake up when the next one is due.
+  function tick() {
+    clearTimeout(timer);
+    if (stopped || !display || !tl) return;
+    var w = where();
+    if (!w) {
+      shownKey = null;
+      message.textContent = "No photos yet. They appear here once reframe has synced some.";
+      message.style.display = "flex";
+      if (current) { current.remove(); current = null; }
+      return;
+    }
+    var slides = tl.slides, slide = slides[w.index];
+    var key = slide.items.join("/");
+    if (key !== shownKey) {
+      shownKey = key;
+      showSlide(slide);
+    } else {
+      var video = currentVideo();
+      if (video) {
+        if (paused || asleep) video.pause(); else video.play().catch(function () {});
+        if (Math.abs(video.currentTime - w.into) > 2) { try { video.currentTime = w.into; } catch (e) { /* not seekable */ } }
+      }
+    }
+    if (paused || asleep) return;
+    timer = setTimeout(tick, Math.max(50, w.left * 1000 + 30));
+    // Fetch the next slide's photos ahead, so it's ready on time.
+    slides[(w.index + 1) % slides.length].items.map(byName).forEach(function (item) {
+      if (item && item.type === "image") loadImage(item);
+    });
+  }
+
+  function follow(t, asked, force) {
+    if (t.now != null && t.now !== lastNow) {
+      lastNow = t.now;
+      clockOffset = t.now * 1000 - (asked + Date.now()) / 2;
+    }
+    var key = JSON.stringify([t.start, t.paused_at, t.slides]);
+    if (!force && key === tlKey) return;
+    tl = t;
+    tlKey = key;
+    paused = t.paused_at != null;
+    tick();
+  }
+
+  // Timeline mode: the server moves the timeline for every screen, then this one follows.
+  function control(action) {
+    if (!o.control) return;
+    Promise.resolve().then(function () { return o.control(action); })
+      .then(function () { return refresh(false); })
+      .catch(function () {});
+  }
+
   function refresh(first) {
+    var asked = Date.now();
     return Promise.resolve().then(function () { return o.playlist(); })
       .then(function (data) {
         if (stopped) return;
@@ -285,15 +386,18 @@ function start(root, options) {
         var before = display ? JSON.stringify(display) : null;
         display = overrides(data.display);
         items = data.items || [];
-        if (before !== JSON.stringify(display)) {
+        var changed = before !== JSON.stringify(display);
+        if (changed) {
           queue = [];
           layoutStage();
           if (o.onDisplay) o.onDisplay(display);
           var video = currentVideo();
           if (video) video.muted = !withSound(display);
           // A new interval applies to the photo on screen too, not only the next one.
-          if (!first && current && !currentVideo()) schedule(display.interval * 1000);
+          if (!first && current && !currentVideo() && !data.timeline) schedule(display.interval * 1000);
         }
+        if (data.timeline) { follow(data.timeline, asked, first || changed); return; }
+        tl = tlKey = shownKey = null;
         if (first) advance();
       })
       .catch(function () {
@@ -310,6 +414,11 @@ function start(root, options) {
     off = !!off;
     if (off === asleep) return;
     asleep = off;
+    if (tl) {
+      var playing = currentVideo();
+      if (asleep) { clearTimeout(timer); if (playing) { playing.pause(); shownKey = null; } } else tick();
+      return;
+    }
     var video = currentVideo();
     if (asleep && video) { video.pause(); pos = history.length - 1; advance(); }
     else if (asleep) clearTimeout(timer);
@@ -318,6 +427,7 @@ function start(root, options) {
 
   // The owner's pause, apart from the screen's: a video stands still on screen instead of moving on.
   function pause(on) {
+    if (tl) { control(on ? "pause" : "play"); return; }
     paused = !!on;
     var video = currentVideo();
     if (paused) {
@@ -342,7 +452,7 @@ function start(root, options) {
     var dx = e.changedTouches[0].clientX - touchX, dy = e.changedTouches[0].clientY - touchY;
     touchX = null;
     if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
-    if (dx < 0) advance(); else back();
+    if (dx < 0) next(); else previous();
   }
   if (o.swipe !== false) {
     box.addEventListener("touchstart", touchStart, { passive: true });
@@ -374,8 +484,8 @@ function start(root, options) {
       box.remove();
       style.remove();
     },
-    next: advance,
-    previous: back,
+    next: next,
+    previous: previous,
     pause: pause,
     sleep: sleep,
     refresh: function () { return refresh(false); },
