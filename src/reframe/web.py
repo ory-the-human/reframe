@@ -149,7 +149,7 @@ def login():
             session.permanent = True
             session["auth"] = _session_token(password)
             target = request.args.get("next", "")
-            return redirect(target if target.startswith("/") and not target.startswith(("//", "/\\")) else url_for("index"))
+            return redirect(request.script_root + target if target.startswith("/") and not target.startswith(("//", "/\\")) else url_for("index"))
         time.sleep(1)
         flash("Wrong password", "error")
     return render_template("login.html")
@@ -834,7 +834,7 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "synced": synced,
         "count": count,
         "thumb": _thumb_url(cfg, shot if shot.exists() else own) or cover,
-        "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow and frame.key else None,
+        "slideshow_url": _slideshow_url(cfg, frame.key) if frame.shows_slideshow and frame.key else None,
         "check": _frame_checks.get(frame.id),
         "health": health,
         "screen": agent.screen(cfg, frame, health),
@@ -1194,6 +1194,11 @@ def _public_base(cfg: config.Config) -> str:
             "\"Address frames use to reach this server\" in Settings, or open this page by its network address"
         )
     return request.host_url.rstrip("/")
+
+
+def _slideshow_url(cfg: config.Config, key: str) -> str:
+    """A frame's slideshow link, at the address frames use (without the UI's path prefix)."""
+    return (cfg.public_url.rstrip("/") or request.host_url.rstrip("/")) + url_for("slideshow", key=key)[len(request.script_root):]
 
 
 # Kiosk setups and restores in progress or just finished, by frame id. They take

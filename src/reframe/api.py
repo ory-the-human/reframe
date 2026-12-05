@@ -196,7 +196,7 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "slideshow": _slideshow_view(cfg, frame),
         "screenshot": agent.screenshot(cfg, frame) if frame.agent_key else None,
         "reboot_requested": bool(frame.agent_key) and agent.requested(cfg, frame, "reboot"),
-        "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow and frame.key else None,
+        "slideshow_url": web._slideshow_url(cfg, frame.key) if frame.shows_slideshow and frame.key else None,
         "viewers": _viewers_view(frame),
         "check": web._frame_checks.get(frame.id),
         "kiosk_job": _job(web._kiosk_jobs.get(frame.id)),

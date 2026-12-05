@@ -142,6 +142,12 @@ class WebTest(unittest.TestCase):
         for path in ("/", "/settings", f"/frames/{frame.id}", f"/frames/{adb.id}", "/frames/new", "/frames/new?kind=cozyla_adb", f"/albums/{self.a['id']}"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
 
+    def test_nav_highlights_the_current_frame_under_a_prefix(self):
+        frame, _ = registry.add(self.cfg, "f", "web"), registry.add(self.cfg, "g", "web")
+        page = self.client.get(f"/frames/{frame.id}", base_url="http://localhost/x").get_data(as_text=True)
+        self.assertEqual(page.count('class="item on"'), 1)
+        self.assertIn(f'class="item on" href="/x/frames/{frame.id}"', page)
+
     def test_old_album_data_without_a_service_still_loads(self):
         from reframe.sources import get_source, share_link
         share_link._save(self.cfg, [{"id": "AF1Qip", "name": "Trip", "url": "https://photos.app.goo.gl/x", "key": "k"}])
@@ -184,6 +190,11 @@ class AuthTest(unittest.TestCase):
         self.assertIn(b"Log out", self.client.get("/").data)
         self.client.post("/logout")
         self.assertEqual(self.client.get(self.thumb).status_code, 401)
+
+    def test_login_under_a_prefix_returns_to_the_prefixed_page(self):
+        x = "http://localhost/x"
+        self.assertEqual(self.client.get("/settings", headers=self.PAGE, base_url=x).location, "/x/login?next=/settings")
+        self.assertEqual(self.client.post("/login?next=/settings", data={"password": "pw"}, base_url=x).location, "/x/settings")
 
     def test_basic_auth_still_works_for_scripts(self):
         def get(password):
