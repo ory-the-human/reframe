@@ -45,14 +45,10 @@
   <div class="qr">{{ qr_svg(view.slideshow_url) }}</div>
 {% endcall %}
 {% elif f.kind == "ha" %}
-{% set v, ss = view.viewers, view.slideshow %}
+{% set v = view.viewers %}
 {% set tone, state = view.status %}
-{% call group("Home Assistant", footer="To show it, edit a dashboard in Home Assistant, choose Add card, then reframe frame, and pick " ~ f.name ~ ". The card comes with the reframe integration. Each dashboard that shows the card plays its own slideshow, with the settings and albums set here.") %}
+{% call group("Home Assistant", footer="To show it, edit a dashboard in Home Assistant, choose Add card, then reframe frame, and pick " ~ f.name ~ ". The card comes with the reframe integration. Every dashboard showing it shows the same photo at the same time, with the settings and albums set here.") %}
   {{ row("On dashboards", ("Last seen " ~ clock(v.last_seen)) if v.last_seen else "No dashboard has shown it yet", value=state, tone=tone) }}
-  {% if ss.showing %}
-  {{ row("Now showing", ("A video" if ss.showing.kind == "video" else "A photo") ~ (", since " ~ clock(ss.showing.since) if ss.showing.since else ""),
-         thumb=thumb("frame", f.id, url_for('frame_showing_jpg', frame_id=f.id, t=ss.showing.since), "m")) }}
-  {% endif %}
 {% endcall %}
 {% else %}
 {% set first_time = f.kind == "cozyla_adb" and not f.kiosk and "The first connection shows an \"Allow USB debugging?\" prompt on the frame. Tick \"Always allow\", then check again." %}
@@ -122,7 +118,7 @@
 {% set on_screen = ss.showing and url_for('frame_showing_jpg', frame_id=f.id, t=ss.showing.since) %}
 {% call group("Slideshow") %}
   {% call row("Paused" if ss.paused else "Playing",
-              (("A video" if ss.showing.kind == "video" else "A photo") ~ (", since " ~ clock(ss.showing.since) if ss.showing.since else "")) if ss.showing else "Waiting for the frame to say what it shows",
+              (("A video" if ss.showing.kind == "video" else "A photo") ~ (", since " ~ clock(ss.showing.since) if ss.showing.since else "")) if ss.showing else ("Shown once a dashboard shows it" if f.kind == "ha" else "Waiting for the frame to say what it shows"),
               thumb=thumb("frame", f.id, on_screen, "m")) %}
     {{ button("Previous", action=slideshow_action, fields={"action": "previous"}) }}
     {%- if ss.paused %}{{ button("Play", action=slideshow_action, fields={"action": "play"}) }}

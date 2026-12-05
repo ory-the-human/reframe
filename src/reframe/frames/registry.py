@@ -50,6 +50,8 @@ class FrameConfig:
     brightness_seq: int = 0
     # The owner paused the kiosk's slideshow (agent.py).
     paused: bool = False
+    # A Home Assistant frame's shared timeline (timeline.py): {"start", "paused_at"}, or None before it starts.
+    timeline: Optional[dict[str, Any]] = None
 
     @property
     def is_kiosk(self) -> bool:
@@ -190,6 +192,10 @@ def set_hold(cfg: Config, frame: FrameConfig, hold: Optional[dict[str, Any]]) ->
 
 def set_paused(cfg: Config, frame: FrameConfig, paused: bool) -> None:
     _set_field(cfg, frame, "paused", paused)
+
+
+def set_timeline(cfg: Config, frame: FrameConfig, timeline: dict[str, Any]) -> None:
+    _set_field(cfg, frame, "timeline", timeline)
 
 
 def set_follow_schedule(cfg: Config, frame: FrameConfig, follow: bool) -> None:

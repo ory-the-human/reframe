@@ -27,10 +27,11 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from . import updates, viewers
+from . import timeline, updates, viewers
 from .config import Config
 from .config import load as load_config
 from .frames import FrameError, profiles, registry
+from .frames import web as web_frame
 from .frames.kiosk import KIOSK_PKG, agent_release, kiosk_settings
 from .store import read_json, write_json
 
@@ -321,8 +322,9 @@ def set_follow_schedule(cfg: Config, frame: registry.FrameConfig, follow: bool) 
 
 
 def slideshow_control(cfg: Config, frame: registry.FrameConfig) -> bool:
-    """Whether the slideshow can be paused and moved from here: agents from 0.5.0, like screen control."""
-    return hand_control(cfg, frame)
+    """Whether the slideshow can be paused and moved from here: agents from 0.5.0, like screen control,
+    and Home Assistant frames, through their timeline."""
+    return frame.kind == "ha" or hand_control(cfg, frame)
 
 
 def no_control(frame: registry.FrameConfig) -> str:
@@ -346,6 +348,12 @@ def slideshow_action(cfg: Config, frame: registry.FrameConfig, action: str) -> N
         raise ValueError(f"action: choose one of {', '.join(SLIDESHOW_ACTIONS)}")
     if not slideshow_control(cfg, frame):
         raise FrameError(no_control(frame))
+    if frame.kind == "ha":
+        media_dir = registry.web_media_dir(cfg.data_dir, frame.id)
+        media = web_frame.list_media(media_dir)
+        slides = timeline.slides(frame.id, media_dir, media, registry.display_for(cfg, frame)) if action in ("next", "previous") else []
+        timeline.act(cfg, frame, action, slides)
+        return
     if action in ("pause", "play"):
         # A new config version pokes the frame by itself (the web hooks, poking_changes).
         if frame.paused != (action == "pause"):
@@ -384,10 +392,13 @@ def showing(cfg: Config, frame: registry.FrameConfig) -> Optional[dict[str, Any]
 
 
 def slideshow(cfg: Config, frame: registry.FrameConfig) -> dict[str, Any]:
-    """The slideshow's state for the pages and the API; only kiosks whose agent takes control have one.
-    A Home Assistant frame shows what its most recent dashboard card reported."""
+    """The slideshow's state for the pages and the API; only kiosks whose agent takes control and
+    Home Assistant frames have one. A Home Assistant frame shows what its most recent dashboard card
+    reported, and its timeline, which changes with every pause, play, next and previous."""
     if frame.kind == "ha":
-        return {"control": False, "paused": False, "showing": viewers.view(frame.id)["showing"]}
+        state = timeline.state(cfg, frame)
+        return {"control": True, "paused": state.get("paused_at") is not None, "showing": viewers.view(frame.id)["showing"],
+                "timeline": state}
     control = slideshow_control(cfg, frame)
     return {"control": control, "paused": control and frame.paused, "showing": showing(cfg, frame) if control else None}
 
