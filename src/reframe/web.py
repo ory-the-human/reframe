@@ -30,7 +30,7 @@ from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_te
 from markupsafe import Markup
 from PIL import Image, ImageOps
 
-from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, timeline, tokens, updates, video, viewers
+from . import addon, agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, timeline, tokens, updates, video, viewers
 from .frames import kiosk, profiles, registry
 from .frames import web as web_frame
 from .sources import local, share_link
@@ -95,8 +95,12 @@ def _protect() -> Optional[Response]:
         return None
     password = os.environ.get("WEB_PASSWORD")
     json_api = request.path.startswith("/api/")
+    ingress = bool(request.environ.get(addon.INGRESS))
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
-    if scheme.lower() == "bearer" and request.path.startswith("/api/v1/"):
+    if ingress:
+        # Home Assistant logged the user in; only the Supervisor reaches this port (addon.py).
+        pass
+    elif scheme.lower() == "bearer" and request.path.startswith("/api/v1/"):
         # A token grants the API only; one that's sent is checked even without a password.
         if not tokens.check(config.load(), token.strip()):
             return api_error(401, "unauthorized", "Unknown or revoked API token")
@@ -110,7 +114,9 @@ def _protect() -> Optional[Response]:
     # submit to this LAN address from the user's browser.
     if request.method == "POST":
         origin = request.headers.get("Origin") or request.headers.get("Referer")
-        if origin and urlparse(origin).netloc != request.host:
+        # Through Ingress the page is on Home Assistant's address, which the proxy passes on.
+        host = request.headers.get("X-Forwarded-Host", request.host) if ingress else request.host
+        if origin and urlparse(origin).netloc != host:
             if json_api:
                 return api_error(403, "cross_origin", "Cross-origin request rejected")
             return Response("Cross-origin request rejected", 403)
@@ -834,7 +840,7 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "synced": synced,
         "count": count,
         "thumb": _thumb_url(cfg, shot if shot.exists() else own) or cover,
-        "slideshow_url": url_for("slideshow", key=frame.key, _external=True) if frame.shows_slideshow and frame.key else None,
+        "slideshow_url": frame_link(cfg, url_for("slideshow", key=frame.key)) if frame.shows_slideshow and frame.key else None,
         "check": _frame_checks.get(frame.id),
         "health": health,
         "screen": agent.screen(cfg, frame, health),
@@ -1187,6 +1193,10 @@ def _public_base(cfg: config.Config) -> str:
     """The server's address as frames see it, for links written onto them."""
     if cfg.public_url:
         return cfg.public_url.rstrip("/")
+    if request.environ.get(addon.INGRESS):
+        raise frames.FrameError(
+            "set \"Address frames use to reach this server\" in Settings: frames can't use Home Assistant's address"
+        )
     host = urlparse(request.host_url).hostname or ""
     if host in ("localhost", "127.0.0.1", "::1"):
         raise frames.FrameError(
@@ -1400,9 +1410,19 @@ def agent_screenshot():
     return {"ok": True}
 
 
+def frame_link(cfg: config.Config, path: str) -> str:
+    """A full link to `path` for a frame or another device: on the address frames use when it's known."""
+    try:
+        return _public_base(cfg) + path[len(request.script_root):]
+    except frames.FrameError:
+        return request.url_root.rstrip("/") + path[len(request.script_root):]
+
+
 def serve(host: str, port: int) -> None:
     from waitress import serve as waitress_serve
 
+    if addon.active() and (ingress_port := addon.configure(port)):
+        addon.serve_ingress(app, ingress_port)
     app.secret_key = _secret_key()
     cfg = config.load()
     backups.recover(cfg)
