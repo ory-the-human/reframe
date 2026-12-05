@@ -69,7 +69,7 @@
 
 {% set s = view.synced %}
 {% if s %}
-{% call group("Last sync", footer="Finished at " ~ clock(nav.run.finished)) %}
+{% call group("Last sync", footer="Finished at " ~ clock(s.finished or nav.run.finished)) %}
   {% if s.error %}{{ row("Sync failed", s.error, value="Failed", tone="error") }}{% endif %}
   {% if s.note %}{{ row("Skipped", s.note, value="Skipped", tone="warn") }}{% endif %}
   {% for a in s.albums %}

@@ -127,8 +127,9 @@ def file_name(item: MediaItem, size: str = "") -> str:
 
 
 def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log: Log = lambda s: None,
-        album: Optional[str] = None) -> dict[str, Any]:
-    """Sync every frame once, or only `album` on the frames that show it; returns the run's summary."""
+        album: Optional[str] = None, frame: Optional[str] = None) -> dict[str, Any]:
+    """Sync every frame once, or only `album` on the frames that show it, or only the frame `frame`;
+    returns the run's summary."""
     with exclusive(cfg):
         db = _db(cfg)
         started = time.time()
@@ -137,7 +138,7 @@ def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log
             run_id = db.execute("INSERT INTO runs (started) VALUES (?)", (started,)).lastrowid
             db.commit()
         try:
-            results, error = _sync(cfg, db, source or get_source(cfg), dry_run, log, album), ""
+            results, error = _sync(cfg, db, source or get_source(cfg), dry_run, log, album, frame), ""
         except Exception as e:
             db.rollback()
             results, error = [], str(e)
@@ -149,6 +150,7 @@ def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log
             "finished": time.time(),
             "dry_run": dry_run,
             "album": album,
+            "frame": frame,
             "error": error,
             "frames": [
                 {"frame": r.frame, "error": r.error, "note": r.note, "albums": [a.__dict__ for a in r.albums]} for r in results
@@ -162,7 +164,8 @@ def run(cfg: Config, source: Optional[Source] = None, dry_run: bool = False, log
         return summary
 
 
-def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, log: Log, only: Optional[str] = None) -> list[FrameResult]:
+def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, log: Log, only: Optional[str] = None,
+          only_frame: Optional[str] = None) -> list[FrameResult]:
     frames = frames_mod.load_all(cfg)
     # If this fails the run stops: without the album list nothing can be judged removed.
     albums = {a.id: a for a in source.albums()}
@@ -174,6 +177,8 @@ def _sync(cfg: Config, db: sqlite3.Connection, source: Source, dry_run: bool, lo
     for (frame_id,) in db.execute("SELECT DISTINCT frame_id FROM items").fetchall():
         if frame_id not in known:
             db.execute("DELETE FROM items WHERE frame_id = ?", (frame_id,))
+    if only_frame:
+        frames = [f for f in frames if f.id == only_frame]
 
     listings: dict[str, Optional[Listing]] = {}
     for album_id in sorted({a for f in frames if not f.needs_kiosk for a in albums if f.shows(a) and only in (None, a)}):
@@ -352,13 +357,27 @@ def _copy(source: Source, adapter, item: MediaItem, dry_run: bool, convert: bool
 
 
 def last_run(cfg: Config, album: Optional[str] = None) -> Optional[dict[str, Any]]:
-    """The latest finished full run's summary, or with `album` the latest run that synced it."""
+    """The latest finished full run's summary, or with `album` the latest run that synced it.
+    A full run carries the results of the single-frame runs after it, each with its `finished`."""
     if not (cfg.data_dir / "state.sqlite").exists():
         return None
     db = _db(cfg)
     try:
         rows = db.execute("SELECT summary FROM runs WHERE summary IS NOT NULL ORDER BY id DESC")
-        return next((s for s in (json.loads(r["summary"]) for r in rows) if s.get("album") in (None, album)), None)
+        newer: dict[str, dict[str, Any]] = {}
+        first_frame_run = None
+        for s in (json.loads(r["summary"]) for r in rows):
+            if s.get("frame"):
+                if album is None:
+                    first_frame_run = first_frame_run or s
+                    for r in s["frames"]:
+                        newer.setdefault(r["frame"], {**r, "finished": s["finished"]})
+                continue
+            if s.get("album") in (None, album):
+                if newer:
+                    s = {**s, "frames": list(newer.values()) + [r for r in s["frames"] if r["frame"] not in newer]}
+                return s
+        return first_frame_run
     finally:
         db.close()
 

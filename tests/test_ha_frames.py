@@ -24,6 +24,7 @@ class HaFrameTest(unittest.TestCase):
         self.a, self.b = (local.add(self.cfg, n) for n in "AB")
         web.app.secret_key = b"test"
         web._pending.clear()
+        web._pending_frames.clear()
         api._ambient_albums.clear()
         viewers._seen.clear()
         self.client = web.app.test_client()
@@ -98,13 +99,13 @@ class HaFrameTest(unittest.TestCase):
     def test_frames_are_created_with_their_albums(self):
         f = self.add(albums=[self.b["id"], self.a["id"], self.b["id"]])
         self.assertEqual(f["albums"], [self.b, self.a])
-        self.assertEqual(set(web._pending), {self.a["id"], self.b["id"]})
-        web._pending.clear()
         hall = self.post("/frames", {"kind": "web", "name": "Hall", "albums": [self.a["id"]]}).json
         self.assertEqual(hall["albums"], [self.a])
         every = self.add("Kitchen")
         self.assertTrue(every["every_album"])
-        self.assertIn(None, web._pending)
+        # Each new frame gets its own sync, not one of its albums on every frame.
+        self.assertEqual(set(web._pending_frames), {f["id"], hall["id"], every["id"]})
+        self.assertEqual(web._pending, {})
 
     def test_bad_albums_add_no_frame(self):
         self.assert_error(self.post("/frames", {"kind": "ha", "name": "x", "albums": ["nope"]}), 404, "not_found")
