@@ -66,6 +66,21 @@ APK's path. Agent releases are built by the `Agent release` workflow from
 `agent/test.sh` tests the logic that needs no Android (the schedule and the screen hold)
 with a plain JDK; CI runs it with the server's tests.
 
+## As a Home Assistant add-on
+
+The add-on ([reframe-ha-addon](https://github.com/ory-the-human/reframe-ha-addon)) runs the same
+image. With `SUPERVISOR_TOKEN` set, `reframe web` runs as an add-on (`src/reframe/addon.py`):
+
+- It reads `/data/options.json`: `web_password` sets `WEB_PASSWORD`.
+- `PUBLIC_URL` defaults to the host's network address on the web port, so kiosk setups
+  and slideshow links work without setting the address in Settings (which still wins).
+- It asks the Supervisor for its Ingress port (`GET /addons/self/info`) and serves the
+  web UI there too, for Home Assistant's sidebar. Only requests from the Supervisor
+  (`172.30.32.2`) are served on that port, under the path in `X-Ingress-Path`, and they
+  skip the password: Home Assistant has logged the user in. Pages must link with
+  `url_for` (never a path starting with `/`), so links carry that path.
+- The server's own update notice is off: Home Assistant offers add-on updates.
+
 ## Releasing the server
 
 In a PR, set `version` in `pyproject.toml`, `version` in `deploy/nixos/reframe.nix` and the image tag in the README. Merge it, then push the tag `v<version>` from main. The

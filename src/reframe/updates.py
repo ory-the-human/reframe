@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 import requests
 
+from . import addon
 from .config import Config
 from .store import read_json, write_json
 
@@ -86,7 +87,7 @@ def status(cfg: Config) -> dict[str, Any]:
         agent = {**agent, "compatible": bool(agent.get("min_server")) and v(agent["min_server"]) <= v(running)}
     return {
         "running": running,
-        "server": server if server and v(server["version"]) > v(running) else None,
+        "server": server if server and v(server["version"]) > v(running) and not addon.active() else None,
         "agent": agent if agent and v(agent["version"]) > v(agent_release(cfg)["version"]) else None,
         "checked_at": state.get("checked_at"),
         "error": state.get("error"),
