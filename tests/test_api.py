@@ -168,6 +168,12 @@ class ApiTest(unittest.TestCase):
         self.assert_error(self.post("/frames", {"kind": "tv", "name": "x"}), 400, "bad_request")
         self.assert_error(self.post("/frames", {"kind": "folder", "name": "x"}), 400, "invalid")  # needs a folder
 
+    def test_slideshow_links_use_the_frames_address_without_the_ui_prefix(self):
+        frame = registry.add(self.cfg, "f", "web")
+        config.save_settings({"public_url": "http://10.0.0.2:1992/"})
+        reply = self.get(f"/frames/{frame.id}", base_url="http://localhost/x")
+        self.assertEqual(reply.json["slideshow_url"], f"http://10.0.0.2:1992/show/{frame.key}")
+
     def test_adding_a_cozyla_frame_starts_its_kiosk_setup_and_reports_progress(self):
         reply = self.post("/frames", {"kind": "kiosk", "name": "x", "address": "10.0.0.9"})
         self.assert_error(reply, 400, "invalid")

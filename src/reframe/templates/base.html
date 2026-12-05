@@ -163,20 +163,21 @@
 {% from "_ui.html" import thumb, dot %}
 {% if nav %}
 <aside>
+  {% set here = request.script_root ~ request.path %}
   <a class="app" href="{{ url_for('index') }}"><span class="logo"></span>reframe</a>
-  <a class="item{{ ' on' if request.path == '/' }}" href="{{ url_for('index') }}"><span class="icon"><svg viewBox="0 0 13 13"><rect width="5.5" height="5.5" rx="1.2"/><rect x="7.5" width="5.5" height="5.5" rx="1.2"/><rect y="7.5" width="5.5" height="5.5" rx="1.2"/><rect x="7.5" y="7.5" width="5.5" height="5.5" rx="1.2"/></svg></span><span class="name">General</span></a>
+  <a class="item{{ ' on' if here == url_for('index') }}" href="{{ url_for('index') }}"><span class="icon"><svg viewBox="0 0 13 13"><rect width="5.5" height="5.5" rx="1.2"/><rect x="7.5" width="5.5" height="5.5" rx="1.2"/><rect y="7.5" width="5.5" height="5.5" rx="1.2"/><rect x="7.5" y="7.5" width="5.5" height="5.5" rx="1.2"/></svg></span><span class="name">General</span></a>
   {% if nav.frames %}<h3>Frames</h3>{% endif %}
   {% for v in nav.frames %}
   {% set href = url_for('frame_edit', frame_id=v.frame.id) %}
-  <a class="item{{ ' on' if request.path == href }}" href="{{ href }}">{{ thumb("frame", v.frame.id, v.thumb, "s") }}<span class="name">{{ v.frame.name }}</span>{{ dot(v.status[0]) }}</a>
+  <a class="item{{ ' on' if here == href }}" href="{{ href }}">{{ thumb("frame", v.frame.id, v.thumb, "s") }}<span class="name">{{ v.frame.name }}</span>{{ dot(v.status[0]) }}</a>
   {% endfor %}
   {% if nav.albums %}<h3>Albums</h3>{% endif %}
   {% for a in nav.albums %}
   {% set href = url_for('album_page', album_id=a.id) %}
-  <a class="item{{ ' on' if request.path == href }}" href="{{ href }}">{{ thumb("album", a.id, a.thumb, "s") }}<span class="name">{{ a.name }}</span></a>
+  <a class="item{{ ' on' if here == href }}" href="{{ href }}">{{ thumb("album", a.id, a.thumb, "s") }}<span class="name">{{ a.name }}</span></a>
   {% endfor %}
   <div class="bottom">
-    <a class="item{{ ' on' if request.path == url_for('settings') }}" href="{{ url_for('settings') }}"><span class="icon">⚙</span><span class="name">Settings</span></a>
+    <a class="item{{ ' on' if here == url_for('settings') }}" href="{{ url_for('settings') }}"><span class="icon">⚙</span><span class="name">Settings</span></a>
     {% if logout %}<form method="post" action="{{ url_for('logout') }}"><button class="item"><span class="icon">⎋</span><span class="name">Log out</span></button></form>{% endif %}
   </div>
 </aside>
