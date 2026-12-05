@@ -3,8 +3,7 @@
 A frame that lives on a Home Assistant dashboard: a **reframe frame** card that shows
 the slideshow itself, drawn by Home Assistant's frontend, not a web page in an iframe.
 The card comes with the integration, and a new frame can be created from the card's
-editor. Planned for integration 0.2.0, after server 0.1.9 / agent 0.5.0 / integration
-0.1.0.
+editor. Shipped in server 0.2.0 and integration 0.2.0.
 
 ## What the owner sees
 
