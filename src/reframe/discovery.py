@@ -20,7 +20,7 @@ from .store import read_json, write_json
 SERVICE = "_reframe._tcp.local."
 API = "/api/v1"
 # Virtual interfaces of containers and VMs; their addresses aren't reachable from the LAN.
-VIRTUAL = ("docker", "br-", "veth", "virbr", "podman", "cni", "flannel", "vmnet", "vboxnet", "lo")
+VIRTUAL = ("docker", "br-", "veth", "virbr", "podman", "cni", "flannel", "vmnet", "vboxnet", "lo", "hassio")
 
 log = logging.getLogger(__name__)
 _id_lock = threading.Lock()
