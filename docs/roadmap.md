@@ -59,19 +59,17 @@ from there, without touching Docker or a terminal.
 | Worker JSON API | done | `/api/v1` beside the HTML UI ([api.md](api.md)): server, frames, albums and settings in one poll with an ETag; frame settings and albums; sync, screenshot, reboot, connection check, agent update approval; adding a frame (with kiosk setup progress) and removing one. Same password as the web UI, or an API token. The server announces itself over mDNS (`_reframe._tcp`) for discovery. For the custom integration below and for scripts. |
 | Custom integration (HACS) | done | [reframe-homeassistant](https://github.com/ory-the-human/reframe-homeassistant): a config flow with discovery and API tokens, every frame its own device (like Music Assistant), the slideshow as a media player with now showing, screen on/off, Follow schedule, automatic or fixed brightness, the screen's status, album and per-frame settings, screenshots, restart, sensors, sync and agent updates. Needs server 0.1.9 and agent 0.5.0 for the screen and slideshow controls. |
 | Pushes to frames | done | The server pings a kiosk frame's agent (`POST /v1/poke`, port 1993) after any change, so it checks in at once instead of within a minute; the agent checks in at once when its own state changes ([agent.md](agent.md), agent 0.5.0). |
-| Home Assistant frames (a dashboard card) | next | A frame that lives on a dashboard as a card that comes with the integration, created from the card's editor (name and album), never "offline" when no one's looking ([ha-frame-card.md](ha-frame-card.md)). |
+| Home Assistant frames (a dashboard card) | done | The `ha` frame kind: a **reframe frame** card that comes with the integration (0.2.0) and plays the slideshow itself, created from the card's editor (name and album) or with `reframe.add_frame`. Its status is "Showing on N screens" or "Not on screen", never offline; a new frame gets its photos within a minute or two. Every card showing a frame shows the same photo at the same time, following a timeline reframe keeps, and pause, play, next and previous move them all. Server 0.2.0 ([ha-frame-card.md](ha-frame-card.md)). |
 | Messages on the frame | next | Show a message over the slideshow from an HA automation ("Someone's at the door"), for a while or until dismissed. |
 | Events instead of polling | later | A stream (server-sent events) so HA hears changes at once; polling with ETags is cheap enough for now. |
 | Listed in HACS's default store | later | Once the integration has releases. |
 | Slideshow on HA dashboards and wall tablets | done | A browser frame's slideshow link works in a Webpage card or on a kiosk tablet (README, "On a dashboard"); the integration's *Now showing* image works in a Picture entity card. The add-on can surface it later. |
-| **HA as a frame**: `media_player` adapter | idea | A `Frame` that shows photos on any HA `media_player` (Chromecast, smart TVs, Fire TV) through HA's API. Reaches every display HA already knows. |
-| HA as a source: Media Source / local media | idea | Use photos HA can already see (`/media`, Immich via HA) as a source. |
-| Bluetooth proxy on kiosk frames | idea | The agent speaks ESPHome's native API (TCP 6053) and forwards BLE advertisements, so HA sees each frame as a Bluetooth proxy (BTHome sensors, room presence). Advertisements only; no GATT connections. The Cozyla has an RTL8723DS (BT 4.2, BLE) that is on by default, with no hardware scan filters. Unencrypted API first. Next step: a scan-only agent build to measure what it hears. |
+| **HA as a frame**: `media_player` adapter | idea | A `Frame` that shows photos on any HA `media_player` (Chromecast, smart TVs, Fire TV) through HA's API. Reaches every display HA already knows. Not planned: few players show pictures through `play_media` (Cast and DLNA mostly), and the layout would have to be drawn on the server. For a Chromecast, casting a dashboard with a reframe frame card is simpler. |
+| HA as a source: Media Source / local media | later | Use photos HA can already see (`/media`, Immich via HA) as a source. Together with Immich as a source. |
+| Bluetooth proxy on kiosk frames | later | The agent speaks ESPHome's native API (TCP 6053) and forwards BLE advertisements, so HA sees each frame as a Bluetooth proxy (BTHome sensors, room presence). Advertisements only; no GATT connections. The Cozyla has an RTL8723DS (BT 4.2, BLE) that is on by default, with no hardware scan filters. Unencrypted API first. Next step: a scan-only agent build to measure what it hears. |
 | Automations | done | Come with the integration's entities: pause at night, sync when someone arrives home, a different album per season. |
 
-Suggested order: add-on first (easiest install), then MQTT entities (control from
-dashboards and automations), then the JSON API and a proper integration if demand
-shows up.
+Next: messages on the frame, then the add-on.
 
 ## More frames and sources
 
