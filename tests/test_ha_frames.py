@@ -64,7 +64,8 @@ class HaFrameTest(unittest.TestCase):
         self.assertEqual((f["slideshow_url"], f["screen"], f["agent"], f["screenshot"]), (None, None, None, None))
         self.assertEqual(f["viewers"], {"count": 0, "last_seen": None})
         self.assertEqual(f["status"], {"state": "off", "text": "Not on screen"})
-        self.assertEqual(f["slideshow"], {"control": False, "paused": False, "showing": None})
+        self.assertEqual(f["slideshow"], {"control": True, "paused": False, "showing": None,
+                                          "timeline": {"start": mock.ANY, "paused_at": None}})
         self.assertIn("display_interval", f["settings"])
         self.assertIn("photo_size", f["settings"])
         self.assertFalse([k for k in f["settings"] if k.startswith("screen_") or k in ("display_sound", "display_volume")])
@@ -294,6 +295,7 @@ class HaFrameTest(unittest.TestCase):
         f = self.add()
         page = self.client.get(f"/frames/{f['id']}").get_data(as_text=True)
         self.assertIn("Not on screen", page)
+        self.assertIn("Shown once a dashboard shows it", page)
         self.assertIn("reframe frame", page)
         self.assertNotIn("Slideshow link", page)
         self.assertNotIn("Turn off at night", page)
@@ -302,8 +304,12 @@ class HaFrameTest(unittest.TestCase):
         self.check_in(f["id"], "a", {"id": "p1.jpg", "kind": "photo", "since": 1796000000})
         page = self.client.get(f"/frames/{f['id']}").get_data(as_text=True)
         self.assertIn("Showing on 2 screens", page)
-        self.assertIn("Now showing", page)
         self.assertIn(f"/frames/{f['id']}/showing.jpg", page)
+        self.assertIn('value="next"', page)
+        # Next on the page moves the timeline every card follows.
+        start = registry.find(registry.load_all(self.cfg), f["id"]).timeline["start"]
+        self.client.post(f"/frames/{f['id']}/slideshow", data={"action": "next"})
+        self.assertLess(registry.find(registry.load_all(self.cfg), f["id"]).timeline["start"], start)
 
 
 if __name__ == "__main__":

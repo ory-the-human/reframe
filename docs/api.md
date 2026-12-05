@@ -214,15 +214,20 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
     without a light sensor.
   - `hand_control`: whether the screen can be turned on or off and stop following the
     schedule from here: from agent 0.5.0.
-- `slideshow`: the slideshow on a kiosk frame.
+- `slideshow`: the slideshow on a kiosk frame or a Home Assistant frame.
   - `control`: whether it can be paused and moved (below): kiosk frames from agent
-    0.5.0. False for every other frame, and then `paused` is false and `showing` null.
+    0.5.0, and Home Assistant frames. False for every other frame, and then `paused` is
+    false and `showing` null.
   - `paused`: whether the owner paused it. It stays paused, also across reboots of the
     frame, until it's played again. The frame stands still within a few seconds.
   - `showing`: what's on screen as the frame last reported it, or null until it does.
     `id` is the file's name on the frame, `kind` is `photo` or `video`, `since` when it
     came on screen (a Unix time) and `url` the image (below). It stays as it was while
-    the screen is off or the frame is offline; check `screen` and `agent.online`.
+    the screen is off or the frame is offline; check `screen` and `agent.online`. For a
+    Home Assistant frame, it's what the last card to check in showed.
+  - `timeline` (Home Assistant frames only): `{"start", "paused_at"}`, the frame's
+    shared timeline (see the playlist). It changes with every pause, play, next and
+    previous, so a change here means cards should look again.
     Frames report a new photo with their once-a-minute report, so it can be up to a
     minute behind the screen; after a next or previous it's there within seconds.
   A Home Assistant frame has no control either; its `showing` is what the card that
@@ -288,6 +293,27 @@ name (`interval`, `layout`, `orientation`, `shuffle`, `fill`, `date`, `sound`,
 `volume`); `type` is `image` or `video`; `taken` is the date taken, or null. A new
 `page_version` means a new slideshow engine (below). Browser, Home Assistant and kiosk
 frames; 409 `no_slideshow` for the others. It has an `ETag` for `If-None-Match`.
+
+A Home Assistant frame's playlist also has `timeline`, which every card showing the
+frame follows, so they all show the same slide at the same time:
+
+```json
+"timeline": {"start": 1764700000.0, "paused_at": null, "now": 1764700123.4,
+             "slides": [{"items": ["a.jpg", "b.jpg"], "seconds": 15},
+                        {"items": ["clip.mp4"], "seconds": 42.5}]}
+```
+
+- `slides`: what's on screen, in order: one item, or two photos that share the screen
+  (with the `pair` layout, photos whose orientation is the opposite of the frame's:
+  portrait ones, unless `orientation` is portrait). A photo lasts `interval` seconds, a
+  video as long as it plays (up to 5 minutes; 60 seconds when ffprobe can't tell).
+  With `shuffle`, the order is the same for every card and stays put as photos come
+  and go.
+- `start`, `paused_at` (seconds since the epoch): at time t the slideshow is
+  `(t - start) mod total` seconds in, where `total` adds up the slides' `seconds`.
+  While paused (`paused_at` not null), it stays where it was at `paused_at`.
+- `now`: the server's clock when it answered, to correct the screen's. It's left out
+  of the `ETag`, so a playlist that hasn't changed still gets a 304.
 
 ### `GET /api/v1/frames/<id>/media/<name>`
 
@@ -378,6 +404,9 @@ the frame, with the same errors as `PUT …/screen`.
   slideshow changes nothing.
 - `play`: it goes on.
 - `next`, `previous`: one photo on or back. A paused slideshow moves and stays paused.
+
+On a Home Assistant frame they move its timeline, so every card showing it follows:
+`next` and `previous` go to the start of the next or previous slide.
   Each is done once; one the frame doesn't pick up within a minute (it's offline) is
   dropped.
 
