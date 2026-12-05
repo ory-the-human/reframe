@@ -110,7 +110,8 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
   true when the server serves a local build (`AGENT_APK`) instead.
 - `updates.server` and `updates.agent` are null unless a newer release is out. An
   agent update can be approved when `compatible` is true.
-- `sync.minutes`: minutes between automatic syncs, 0 when they're off.
+- `sync.minutes`: minutes between automatic syncs, 0 when they're off. New frames are
+  still synced once, on their own.
   `sync.last`: the last sync of every album, or null.
 
 ### `GET /api/v1/frames` and `GET /api/v1/frames/<id>`
@@ -170,7 +171,8 @@ each as below. With the Google Photos Ambient source, its albums here can be up 
   `1 screen`) while cards show it, and otherwise `off` with `Not on screen`: never a
   problem by itself. Sync problems show as on other frames.
 - `photos`: files on the frame after the last sync.
-- `last_sync`: this frame's part of the last full sync, or null.
+- `last_sync`: this frame's part of the last full sync, or of its own sync when it was
+  added after it; null before either.
 - `agent`: the kiosk agent's last report, or null for frames without an agent or
   before the first report. `online` is false after 3 minutes without a report.
 - `screen`: the screen of a frame with an agent; null for other frames.
@@ -411,7 +413,8 @@ because the photo source couldn't be asked. Returns the frame.
 `folder`). `albums` (optional, any kind): `["<album id>", …]`, the albums it shows,
 checked as in `PUT …/albums` (400 for an empty list, 404 for an unknown album, 409
 when the source can't be asked), and nothing is added when they're wrong. Without it
-the frame shows every album. Its photos are copied in a minute or two. Returns 201
+the frame shows every album. Its photos are copied in a minute or two, by a sync of just
+that frame, even when automatic syncs are off. Returns 201
 with the frame and a `Location` header. For a kiosk, the setup takes a minute or two; poll
 `GET /api/v1/frames/<id>/kiosk` about once a second until `job.done`. If the setup
 fails, the frame stays added and can be set up again with `kiosk/provision`.

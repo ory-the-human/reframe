@@ -179,6 +179,28 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.files("g"), ["2", "s"])
         self.assertEqual(sync.last_run(self.cfg, "a")["album"], "a")
 
+    def test_frame_sync_only_syncs_that_frame(self):
+        self.frame("f")
+        self.source.content = {"a": ["1"]}
+        full = self.sync()
+        g = self.frame("g", albums=["a"])
+        self.source.content["a"].append("2")
+        summary = self.sync(frame=g.id)
+        self.assertEqual([r["frame"] for r in summary["frames"]], ["g"])
+        self.assertEqual(self.files("g"), ["1", "2"])
+        self.assertEqual(self.files("f"), ["1"])
+        # The last full run, with g's newer result in it.
+        last = sync.last_run(self.cfg)
+        self.assertEqual(last["started"], full["started"])
+        self.assertEqual({r["frame"]: r.get("finished") for r in last["frames"]}, {"g": summary["finished"], "f": None})
+        self.assertEqual(sync.last_run(self.cfg, "a")["started"], full["started"])
+
+    def test_a_frame_sync_alone_is_the_last_run(self):
+        g = self.frame("g")
+        self.source.content = {"a": ["1"]}
+        summary = self.sync(frame=g.id)
+        self.assertEqual(sync.last_run(self.cfg)["started"], summary["started"])
+
     def test_videos_converted_only_where_on(self):
         self.frame("on")
         registry.add(self.cfg, "off", "folder", folder=str(Path(self.tmp.name) / "off"), display={"convert_videos": "no"})
