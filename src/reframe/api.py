@@ -6,11 +6,12 @@ on one can't without a CORS preflight, which this server never answers. GET repl
 carry an ETag, so a poll that sends If-None-Match gets a bare 304 when nothing changed.
 """
 
+import json
 import os
 import time
 from typing import Any, Optional
 
-from flask import Blueprint, Response, request, send_file, send_from_directory, url_for
+from flask import Blueprint, Response, jsonify, request, send_file, send_from_directory, url_for
 from werkzeug.exceptions import HTTPException
 
 from . import agent, config, discovery, frames, sync, updates, viewers, web
@@ -321,9 +322,17 @@ def showing_jpg(frame_id: str):
 
 @bp.get("/frames/<frame_id>/playlist")
 def playlist(frame_id: str):
-    """What the slideshow page gets from /show/<key>/playlist, for a slideshow drawn elsewhere."""
+    """What the slideshow page gets from /show/<key>/playlist, for a slideshow drawn elsewhere.
+    A Home Assistant frame's timeline carries the server's clock, left out of the ETag."""
     cfg = config.load()
-    return web._playlist(cfg, _slideshow_frame(cfg, frame_id))
+    data = web._playlist(cfg, _slideshow_frame(cfg, frame_id))
+    if "timeline" not in data:
+        return data
+    reply = jsonify(data)
+    reply.add_etag()
+    data["timeline"]["now"] = round(time.time(), 3)
+    reply.set_data(json.dumps(data))
+    return reply
 
 
 @bp.get("/frames/<frame_id>/media/<name>")

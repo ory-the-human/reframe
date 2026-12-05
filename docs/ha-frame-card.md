@@ -49,9 +49,24 @@ reframe never calls it offline or shows it as a problem:
 3. Integration: the card and its editor.
 4. Release server 0.2.0 and integration 0.2.0.
 
-## Open questions
+## Screens in step
 
-- Two tablets showing the same frame run two separate slideshows, each at its own pace.
-  Keep it that way, or sync them?
-- Should a card pause the slideshow while the dashboard is in the background (the
-  browser does throttle it anyway)?
+Every card showing a frame shows the same slide at the same time, and pause, play, next
+and previous act on all of them at once, from Home Assistant, reframe or a swipe on any
+of them.
+
+- **The timeline.** reframe keeps a timeline per frame: when it started and, when
+  paused, where it stopped. The playlist adds the slides (the order, which photos
+  share the screen, how long each lasts) and the server's clock. Each card works out
+  the slide from the clock, so cards never talk to each other.
+- **Moving it.** Pause, play, next and previous change the timeline (the frame's
+  media player, reframe's frame page, or `reframe/slideshow` from a card's swipe).
+- **Hearing about it.** The integration tells subscribed cards when the frame's
+  timeline, settings or albums change (`reframe/subscribe_frame`), and they fetch the
+  playlist at once; otherwise a card looks every 10 seconds.
+- **Hidden cards.** A card on a hidden tab or dashboard stops. When it's visible
+  again it goes to where the timeline is, so nothing needs to run in the background
+  to stay in step.
+- **Limits.** Pairs are decided for the frame (portrait photos, unless the frame is set
+  to portrait), so a portrait tablet stacks a pair instead of showing other photos. A
+  video's slot is its length from ffprobe; a card that joins partway starts it partway.
