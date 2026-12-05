@@ -188,7 +188,7 @@ def _frame_view(cfg: config.Config, frame: registry.FrameConfig, run: Optional[d
         "own_settings": sorted(frame.display),
         "status": {"state": state, "text": text},
         "photos": counts.get(frame.id, 0),
-        "last_sync": synced and {"finished": run["finished"], "error": synced["error"] or None, "note": synced["note"],
+        "last_sync": synced and {"finished": synced.get("finished", run["finished"]), "error": synced["error"] or None, "note": synced["note"],
                                  "albums": synced["albums"]},
         "agent": health and {k: v for k, v in health.items() if k not in ("age", "history")},
         "screen": _screen_view(cfg, frame, health),

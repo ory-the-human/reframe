@@ -99,6 +99,21 @@ class WebTest(unittest.TestCase):
             web._tick()
         self.assertEqual(web._pending, {})
 
+    def test_a_new_frame_syncs_even_with_automatic_syncs_off(self):
+        config.save_settings({"sync_minutes": "0"})
+        web._pending_frames.clear()
+        r = self.client.post("/frames/new?kind=web", data={"name": "Hall"})
+        frame = registry.load_all(self.cfg)[-1]
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(list(web._pending_frames), [frame.id])
+        with mock.patch.object(web, "_run_sync", return_value=False) as run:
+            web._tick()
+            run.assert_called_once_with("new frame", frame=frame.id)
+            self.assertIn(frame.id, web._pending_frames)  # busy: kept for the next tick
+            run.return_value = True
+            web._tick()
+        self.assertEqual(web._pending_frames, {})
+
     def test_adding_a_cozyla_frame_sets_it_up_as_a_kiosk(self):
         def add(name):
             return self.client.post("/frames/new", data={"kind": "kiosk", "name": name, "address": "10.0.0.9"})

@@ -407,6 +407,8 @@ _sync_lock = threading.Lock()
 _last_sync = 0.0
 # Automatic syncs due soon after an album change: album id (None for all) -> due time.
 _pending: dict[Optional[str], float] = {}
+# New frames to sync once, even with automatic syncs off: frame id -> due time.
+_pending_frames: dict[str, float] = {}
 
 
 def _schedule(album_id: Optional[str]) -> None:
@@ -417,15 +419,15 @@ def _soon() -> str:
     return "in a minute or two" if config.load().sync_interval else "at the next sync"
 
 
-def _run_sync(reason: str, album: Optional[str] = None) -> bool:
+def _run_sync(reason: str, album: Optional[str] = None, frame: Optional[str] = None) -> bool:
     """Run a sync unless one is running; True if it ran."""
     global _last_sync
     if not _sync_lock.acquire(blocking=False):
         return False
     try:
-        if not album:
+        if not album and not frame:
             _last_sync = time.time()
-        summary = sync.run(config.load(), log=print, album=album)
+        summary = sync.run(config.load(), log=print, album=album, frame=frame)
         failed = sum(1 for f in summary["frames"] if f["error"])
         print(f"sync ({reason}): " + (f"failed: {summary['error']}" if summary["error"]
                                        else f"{len(summary['frames'])} frames, {failed} with errors"))
@@ -438,6 +440,9 @@ def _run_sync(reason: str, album: Optional[str] = None) -> bool:
 
 
 def _tick() -> None:
+    for frame_id, due in list(_pending_frames.items()):
+        if due <= time.time() and _run_sync("new frame", frame=frame_id) and _pending_frames.get(frame_id) == due:
+            del _pending_frames[frame_id]
     interval = config.load().sync_interval
     if not interval:
         return
@@ -974,8 +979,7 @@ def _add_frame(cfg: config.Config, frame: registry.FrameConfig, choice: str) -> 
     if choice == "kiosk":
         _start_kiosk_job(cfg, added, deprovisioning=False)
     else:
-        for album_id in [a["id"] for a in added.albums] or [None]:
-            _schedule(album_id)
+        _pending_frames[added.id] = time.time()
     return added
 
 
