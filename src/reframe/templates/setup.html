@@ -1,14 +1,15 @@
 {% extends "base.html" %}
 {% from "_ui.html" import group, buttons, text_row %}
-{% block heading %}Set a password{% endblock %}
+{% block heading %}Welcome{% endblock %}
 {% block main_class %} class="login"{% endblock %}
 {% block main %}
 <form method="post">
   <div class="app"><span class="logo"></span>reframe</div>
+  <p class="foot intro">Welcome to reframe! To start, set a password, or continue without one.</p>
   {% call group(footer="Without a password, anyone on your network can open reframe.") %}
     {{ text_row("Password", "new", type="password", autofocus=True) }}
     {{ text_row("Again", "again", type="password") }}
   {% endcall %}
-  {% call buttons() %}<button class="btn primary">Set password</button><button class="btn" name="none" value="yes">Use no password</button>{% endcall %}
+  {% call buttons() %}<button class="btn primary">Set password</button><button class="btn" name="none" value="yes">Continue without</button>{% endcall %}
 </form>
 {% endblock %}
