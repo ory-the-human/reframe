@@ -103,6 +103,7 @@ class BackupTestCase(unittest.TestCase):
         os.environ["DATA_DIR"] = tmp.name
         # Automatic backups are off by default; most tests need retention on.
         config.save_settings({"backup_keep": "full", **settings})
+        web._save_password(None)
         return config.load()
 
     def use(self, cfg):
@@ -310,7 +311,7 @@ class RestoreTest(BackupTestCase):
             backups.restore(new, str(bundle))
         with self.assertRaisesRegex(sealed.WrongKey, "doesn't fit"):
             backups.restore(new, str(bundle), sealed.new_key())
-        self.assertEqual(sorted(p.name for p in new.data_dir.iterdir()), ["settings.json"])  # only what fresh() wrote
+        self.assertEqual(sorted(p.name for p in new.data_dir.iterdir()), ["settings.json", "web_password.json"])  # only what fresh() wrote
 
         result = backups.restore(new, str(bundle), text.lower().replace("-", " "))
         self.assertTrue(result["adopted_key"])

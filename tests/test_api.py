@@ -21,6 +21,7 @@ class ApiTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["DATA_DIR"] = self.tmp.name
         os.environ.pop("WEB_PASSWORD", None)
+        web._save_password(None)
         self.cfg = config.load()
         self.a, self.b = (local.add(self.cfg, n) for n in "AB")
         web.app.secret_key = b"test"

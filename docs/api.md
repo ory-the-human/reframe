@@ -6,7 +6,8 @@ code as the matching web page, so it checks input the same way.
 
 ## Authentication
 
-When the server has a password (`WEB_PASSWORD`), every API request needs one of these:
+When the server has a password (chosen on the first visit to the web UI, or
+`WEB_PASSWORD`), every API request needs one of these:
 
 - **An API token** (best for Home Assistant and scripts). Send it as
   `Authorization: Bearer rf_…`. Make one in Settings → API tokens, or with
@@ -19,8 +20,9 @@ When the server has a password (`WEB_PASSWORD`), every API request needs one of 
 - **A browser session.** A browser that's signed in to the web UI can use its session
   cookie.
 
-A wrong or revoked token gets a 401 `unauthorized`. Without `WEB_PASSWORD` the API is
-open, like the web UI, and needs no token. A token that is sent is still checked, so
+A wrong or revoked token gets a 401 `unauthorized`, and so does a request without one
+to a server whose password isn't chosen yet. With no password the API is open, like the
+web UI, and needs no token. A token that is sent is still checked, so
 a client can tell a revoked token from a good one.
 
 ## Basics

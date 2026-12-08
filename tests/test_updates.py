@@ -30,6 +30,7 @@ class UpdatesTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["DATA_DIR"] = self.tmp.name
         os.environ.pop("WEB_PASSWORD", None)
+        web._save_password(None)
         os.environ.pop("AGENT_APK", None)
         self.cfg = config.load()
 

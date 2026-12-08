@@ -19,6 +19,7 @@ class WebTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["DATA_DIR"] = self.tmp.name
         os.environ.pop("WEB_PASSWORD", None)
+        web._save_password(None)
         self.cfg = config.load()
         self.a, self.b, self.c = (local.add(self.cfg, n) for n in "ABC")
         web.app.secret_key = b"test"
@@ -210,6 +211,58 @@ class AuthTest(unittest.TestCase):
         os.environ.pop("WEB_PASSWORD")
         self.assertNotIn(b"Log out", self.client.get("/").data)
         self.assertEqual(self.client.get("/login").location, "/")
+
+
+@mock.patch("reframe.web.time.sleep")
+class PasswordTest(unittest.TestCase):
+    PAGE = AuthTest.PAGE
+    tearDown = WebTest.tearDown
+
+    def setUp(self):
+        WebTest.setUp(self)
+        os.remove(os.path.join(self.tmp.name, "web_password.json"))  # not set up yet
+
+    def login(self, password):
+        client = web.app.test_client()
+        client.post("/login", data={"password": password})
+        return client.get("/", headers=self.PAGE).status_code == 200
+
+    def test_first_visit_sets_a_password(self, sleep):
+        self.assertEqual(self.client.get("/settings", headers=self.PAGE).location, "/setup?next=/settings")
+        self.assertEqual(self.client.get("/api/v1/state").status_code, 401)
+        self.assertEqual(self.client.post("/setup?next=/settings", data={"new": "a", "again": "a"}).location, "/settings")
+        self.assertIn(b"Log out", self.client.get("/").data)
+        self.client.post("/setup", data={"none": "yes"})  # taken: changes nothing
+        self.assertFalse(self.login("nope"))
+        self.assertTrue(self.login("a"))
+
+    def test_no_password_choice_leaves_the_ui_open(self, sleep):
+        self.client.post("/setup", data={"none": "yes"})
+        page = web.app.test_client().get("/", headers=self.PAGE)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn(b"Log out", page.data)
+
+    def test_web_password_wins(self, sleep):
+        os.environ["WEB_PASSWORD"] = "pw"
+        self.addCleanup(os.environ.pop, "WEB_PASSWORD", None)
+        self.assertEqual(self.client.get("/", headers=self.PAGE).location, "/login?next=/")
+        self.client.post("/login", data={"password": "pw"})
+        self.client.post("/settings/password", data={"current": "pw", "require": "no"})
+        self.client.post("/settings/password", data={"current": "pw", "new": "b", "again": "b"})
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "web_password.json")))
+        self.assertTrue(self.login("pw"))
+        self.assertFalse(self.login("b"))
+
+    def test_changing_the_password_needs_the_current_one_and_logs_out_others(self, sleep):
+        self.client.post("/setup", data={"new": "a", "again": "a"})
+        other = web.app.test_client()
+        other.post("/login", data={"password": "a"})
+        self.client.post("/settings/password", data={"current": "nope", "new": "b", "again": "b"})
+        self.assertFalse(self.login("b"))
+        self.client.post("/settings/password", data={"current": "a", "new": "b", "again": "b"})
+        self.assertEqual(self.client.get("/", headers=self.PAGE).status_code, 200)
+        self.assertEqual(other.get("/", headers=self.PAGE).status_code, 302)
+        self.assertTrue(self.login("b"))
 
 
 if __name__ == "__main__":

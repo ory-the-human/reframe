@@ -15,6 +15,7 @@ class AgentTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["DATA_DIR"] = self.tmp.name
         os.environ.pop("WEB_PASSWORD", None)
+        web._save_password(None)
         self.cfg = config.load()
         frame = registry.add(self.cfg, "k", "cozyla_adb", address="10.0.0.5:5555")
         frame.key = "showkey"

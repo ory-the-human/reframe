@@ -1,11 +1,12 @@
 # reframe on NixOS.
 #
 # 1. Add this file to `imports` in configuration.nix.
-# 2. Set the web UI password, the only setting reframe needs (it's kept out of
-#    this file because the Nix store is world-readable):
+# 2. Create the settings file (it can stay empty; kept out of this file because
+#    the Nix store is world-readable):
 #      sudo mkdir -p /var/lib/reframe
-#      echo 'WEB_PASSWORD=your-password' | sudo tee /var/lib/reframe/reframe.env
-#      sudo chmod 600 /var/lib/reframe/reframe.env
+#      sudo install -m 600 /dev/null /var/lib/reframe/reframe.env
+#    The first visit to the web UI sets its password. To manage it outside the UI
+#    instead, put WEB_PASSWORD=your-password in that file.
 # 3. sudo nixos-rebuild switch, then open http://<this machine>:1992.
 #
 # Everything else is set in the web UI. To update, change `version` and rebuild.

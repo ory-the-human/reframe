@@ -72,6 +72,7 @@ class TokenTest(unittest.TestCase):
 
     def test_without_a_password_tokens_arent_needed_but_a_bad_one_is_refused(self):
         os.environ.pop("WEB_PASSWORD")
+        web._save_password(None)
         self.assertEqual(self.client.get("/api/v1/state").status_code, 200)
         token = tokens.create(self.cfg, "HA")
         self.assertEqual(self.client.get("/api/v1/state", headers=self.bearer(token)).status_code, 200)
@@ -129,6 +130,7 @@ class ServerIdTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         os.environ["DATA_DIR"] = self.tmp.name
         os.environ.pop("WEB_PASSWORD", None)
+        web._save_password(None)
         self.cfg = config.load()
 
     def test_the_id_is_made_once_and_kept(self):
