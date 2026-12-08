@@ -19,8 +19,9 @@ any number of frames, each with its own albums and settings.
 
 ## Install
 
-The only setting you need is `WEB_PASSWORD`, the password for the web UI.
-Everything else is set in the web UI.
+Nothing needs setting up first: everything is set in the web UI, and the first
+visit asks you to choose its password (or no password). `WEB_PASSWORD` is
+optional: set it to manage the password outside the UI instead.
 
 ### Docker Compose
 
@@ -31,8 +32,6 @@ services:
   reframe:
     image: ghcr.io/ory-the-human/reframe:0.2.0
     container_name: reframe
-    environment:
-      WEB_PASSWORD: choose-a-password
     ports:
       - "1992:1992"
     # So Home Assistant finds reframe by itself, use the host's network
@@ -45,7 +44,7 @@ services:
     restart: unless-stopped
 ```
 
-The file now holds your password, so keep it private. Then start it:
+Then start it:
 
 ```sh
 docker compose up -d
@@ -59,13 +58,13 @@ docker compose up -d
    ```sh
    sudo curl -o /etc/nixos/reframe.nix https://raw.githubusercontent.com/ory-the-human/reframe/main/deploy/nixos/reframe.nix
    ```
-2. Set the password. It goes in its own file because the Nix store is
-   readable by everyone:
+2. Create the settings file the module reads. It can stay empty; to manage the
+   password outside the UI, put `WEB_PASSWORD=…` in it (its own file because the
+   Nix store is readable by everyone):
 
    ```sh
    sudo mkdir -p /var/lib/reframe
-   echo 'WEB_PASSWORD=choose-a-password' | sudo tee /var/lib/reframe/reframe.env
-   sudo chmod 600 /var/lib/reframe/reframe.env
+   sudo install -m 600 /dev/null /var/lib/reframe/reframe.env
    ```
 
 3. Run `sudo nixos-rebuild switch`. The container uses the host's network, and the
@@ -73,7 +72,10 @@ docker compose up -d
 
 ## Log in
 
-Open `http://<server>:1992` and enter your password.
+Open `http://<server>:1992`. The first visit asks you to choose a password, or
+to use none; after that it asks for the password. Change it or turn it off in
+Settings → Password. Forgot it? Delete `web_password.json` in the data folder
+and the next visit asks again.
 
 Keep the web UI on your home network. Don't expose port 1992 to the internet.
 

@@ -19,7 +19,7 @@ The repo's `docker-compose.yml` is the development compose file: it builds the
 image from the checkout and reads settings from `.env`.
 
 ```sh
-cp .env.example .env   # set WEB_PASSWORD
+cp .env.example .env
 docker compose up -d --build
 docker compose run --rm reframe sync --dry-run   # CLI against the same data
 ```
@@ -28,7 +28,7 @@ Without Docker (Python 3.9+; kiosk and video features also need `adb` and `ffmpe
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -e .
-DATA_DIR=./data WEB_PASSWORD=dev .venv/bin/reframe web --port 1992
+DATA_DIR=./data .venv/bin/reframe web --port 1992   # first visit sets the password; or set WEB_PASSWORD=dev
 ```
 
 A server started on a copy of real data syncs to the real frames 30 seconds

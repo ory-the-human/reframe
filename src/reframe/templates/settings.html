@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_ui.html" import group, row, section, buttons, button, dialog, text_row, select_row, number_row, settings_groups, toggle %}
+{% from "_ui.html" import group, row, section, buttons, button, dialog, text_row, select_row, number_row, settings_groups, toggle, switch_row %}
 {% block heading %}Settings{% endblock %}
 {% block content %}
 {% set here = url_for('settings') %}
@@ -16,6 +16,22 @@
   {{ toggle(here, "Check for updates", "check_updates", cfg.check_updates == "yes", subtitle="Once a day. " ~ last) }}
   {{ toggle(here, "Update kiosk frames automatically", "auto_update_agent", cfg.auto_update_agent == "yes",
             subtitle="Installs new agent releases that work with this server version. Needs Check for updates.") }}
+{% endcall %}
+
+{% call group("Password", id="password", footer="Deleting web_password.json in the data folder lets the next visitor choose the password again.") %}
+  {{ switch_row("Require a password", "require", password != "off", "Set by WEB_PASSWORD on the server. Remove it there to manage the password here." if password == "env" else none, disabled=password == "env") }}
+{% endcall %}
+{% if password == "on" %}{% call buttons() %}{{ button("Change password…", dialog="password-change") }}{% endcall %}{% endif %}
+{% set to = url_for('password_change') %}
+{% call dialog("password-on", "Require a password", action=to, submit="Turn on") %}
+  {% call group() %}{{ text_row("New password", "new", type="password") }}{{ text_row("Re-type", "again", type="password") }}{% endcall %}
+{% endcall %}
+{% call dialog("password-off", "Turn off the password", action=to, submit="Turn off") %}
+  <input type="hidden" name="require" value="no">
+  {% call group() %}{{ text_row("Current password", "current", type="password") }}{% endcall %}
+{% endcall %}
+{% call dialog("password-change", "Change password", action=to, submit="Change") %}
+  {% call group() %}{{ text_row("Current password", "current", type="password") }}{{ text_row("New password", "new", type="password") }}{{ text_row("Re-type", "again", type="password") }}{% endcall %}
 {% endcall %}
 
 {% call group("API tokens", id="api-tokens", footer="A token lets Home Assistant or a script use reframe's JSON API (/api/v1) without your password. It can't open the web UI. Revoke a token you no longer use.") %}
@@ -115,6 +131,11 @@
         if (ok && done) done();
       };
     }
+    // The switch shows the saved state; flipping it asks for the password in a dialog.
+    document.querySelector("input[name=require][type=checkbox]").onchange = function () {
+      this.checked = !this.checked;
+      document.getElementById(this.checked ? "password-off" : "password-on").showModal();
+    };
     copier(document.getElementById("backup-key-copy"), document.getElementById("backup-key-text"), function () {
       fetch("{{ url_for('backup_key_saved') }}", { method: "POST" });
     });

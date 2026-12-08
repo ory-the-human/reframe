@@ -1,7 +1,9 @@
 """Web UI for setup, sign-in and the listing test, so the NAS needs no SSH.
 
-Single-user and meant for the LAN. Set WEB_PASSWORD to require a password, asked
-on a login page and remembered for 30 days in a session cookie. Scripts can send it
+Single-user and meant for the LAN. The first visit sets a password (or none), which
+Settings can change; it's kept hashed in web_password.json, and deleting that file
+starts setup again. WEB_PASSWORD, when set, overrides it. The password is asked on a
+login page and remembered for 30 days in a session cookie. Scripts can send it
 with HTTP basic auth instead (any username), and the JSON API also takes API tokens
 (tokens.py). This UI can read the photos the source is authorized for.
 """
@@ -29,6 +31,7 @@ import requests
 from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
 from markupsafe import Markup
 from PIL import Image, ImageOps
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import agent, backups, config, discovery, frames, sealed, snapshots, sources, sync, timeline, tokens, updates, video, viewers
 from .frames import kiosk, profiles, registry
@@ -37,7 +40,7 @@ from .sources import local, share_link
 from .sources.google_ambient.api import AmbientClient
 from .sources.google_ambient.auth import TokenStore
 from .sources.google_ambient.login import LoginFlow
-from .store import read_json
+from .store import read_json, write_json
 
 app = Flask(__name__)
 app.config.update(SESSION_COOKIE_SAMESITE="Lax", PERMANENT_SESSION_LIFETIME=timedelta(days=30))
@@ -75,16 +78,37 @@ def _secret_key() -> bytes:
     return path.read_bytes()
 
 
+def _password() -> Optional[str]:
+    """WEB_PASSWORD, else the stored hash; "" means no password, None not set up yet."""
+    if os.environ.get("WEB_PASSWORD"):
+        return os.environ["WEB_PASSWORD"]
+    saved = read_json(config.data_dir() / "web_password.json")
+    return None if saved is None else saved["hash"] or ""
+
+
+def _password_ok(given: str) -> bool:
+    password = _password()
+    if os.environ.get("WEB_PASSWORD"):
+        return hmac.compare_digest(given.encode(), password.encode())
+    return bool(password) and check_password_hash(password, given)
+
+
+def _save_password(new: Optional[str]) -> None:
+    """None chooses no password."""
+    # Not werkzeug's default scrypt: Python built against LibreSSL (macOS) lacks hashlib.scrypt.
+    write_json(config.data_dir() / "web_password.json", {"hash": new and generate_password_hash(new, "pbkdf2")})
+
+
 def _session_token(password: str) -> str:
-    # Changing the password ends every session.
+    # Changing the password (or its hash's salt) ends every session.
     return hmac.new(app.secret_key, password.encode(), hashlib.sha256).hexdigest()
 
 
-def _authorized(password: str) -> bool:
+def _authorized() -> bool:
     auth = request.authorization
-    if auth and auth.type == "basic" and auth.password and hmac.compare_digest(auth.password.encode(), password.encode()):
+    if auth and auth.type == "basic" and auth.password and _password_ok(auth.password):
         return True
-    return hmac.compare_digest(session.get("auth", ""), _session_token(password))
+    return hmac.compare_digest(session.get("auth", ""), _session_token(_password()))
 
 
 @app.before_request
@@ -93,18 +117,18 @@ def _protect() -> Optional[Response]:
     # secret, and frame agents send their key.
     if request.path.startswith(("/show/", "/agent/")):
         return None
-    password = os.environ.get("WEB_PASSWORD")
+    password = _password()
     json_api = request.path.startswith("/api/")
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() == "bearer" and request.path.startswith("/api/v1/"):
         # A token grants the API only; one that's sent is checked even without a password.
         if not tokens.check(config.load(), token.strip()):
             return api_error(401, "unauthorized", "Unknown or revoked API token")
-    elif password and request.endpoint not in ("login", "static") and not _authorized(password):
+    elif password != "" and request.endpoint not in ("login", "setup", "static") and not (password and _authorized()):
         if json_api:
             return api_error(401, "unauthorized", "Authentication required")
         if "text/html" in request.headers.get("Accept", ""):
-            return redirect(url_for("login", next=request.full_path.rstrip("?") if request.method == "GET" else None))
+            return redirect(url_for("setup" if password is None else "login", next=request.full_path.rstrip("?") if request.method == "GET" else None))
         return Response("Authentication required", 401)
     # Reject cross-site form posts: any page on the internet could otherwise
     # submit to this LAN address from the user's browser.
@@ -139,20 +163,51 @@ def api_error(status: int, code: str, message: str) -> Response:
     return reply
 
 
+def _next_page() -> Response:
+    target = request.args.get("next", "")
+    return redirect(request.script_root + target if target.startswith("/") and not target.startswith(("//", "/\\")) else url_for("index"))
+
+
+def _log_in() -> None:
+    session.permanent = True
+    session["auth"] = _session_token(_password())
+
+
+def _new_password() -> Optional[str]:
+    """The new password typed twice in the form, or None after flashing why not."""
+    new = request.form.get("new", "")
+    if not new or new != request.form.get("again"):
+        flash("Type the same password twice" if new else "Choose a password", "error")
+        return None
+    return new
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    password = os.environ.get("WEB_PASSWORD")
-    if not password:
+    if not _password():
         return redirect(url_for("index"))
     if request.method == "POST":
-        if hmac.compare_digest(request.form.get("password", "").encode(), password.encode()):
-            session.permanent = True
-            session["auth"] = _session_token(password)
-            target = request.args.get("next", "")
-            return redirect(request.script_root + target if target.startswith("/") and not target.startswith(("//", "/\\")) else url_for("index"))
+        if _password_ok(request.form.get("password", "")):
+            _log_in()
+            return _next_page()
         time.sleep(1)
         flash("Wrong password", "error")
     return render_template("login.html")
+
+
+@app.route("/setup", methods=["GET", "POST"])
+def setup():
+    if _password() is not None:
+        return redirect(url_for("index"))
+    if request.method == "POST":
+        if request.form.get("none") == "yes":
+            _save_password(None)
+            return _next_page()
+        if new := _new_password():
+            _save_password(new)
+            _log_in()
+            return _next_page()
+    return render_template("setup.html")
 
 
 @app.post("/logout")
@@ -207,9 +262,9 @@ def _account(cfg: config.Config) -> Optional[dict[str, Any]]:
 
 @app.context_processor
 def _sidebar() -> dict[str, Any]:
-    if request.path.startswith(("/show/", "/agent/", "/login")):
+    if request.path.startswith(("/show/", "/agent/", "/login", "/setup")):
         return {}
-    return {"nav": _views(config.load()), "logout": bool(os.environ.get("WEB_PASSWORD"))}
+    return {"nav": _views(config.load()), "logout": bool(_password())}
 
 
 @app.get("/")
@@ -260,6 +315,21 @@ def settings():
     return _settings_page(cfg)
 
 
+@app.post("/settings/password")
+def password_change():
+    if os.environ.get("WEB_PASSWORD"):
+        flash("The password is set by WEB_PASSWORD", "error")
+    elif _password() and not _password_ok(request.form.get("current", "")):
+        time.sleep(1)
+        flash("Wrong password", "error")
+    elif request.form.get("require") == "no":
+        _save_password(None)
+    elif new := _new_password():
+        _save_password(new)
+        _log_in()
+    return redirect(url_for("settings", _anchor="password"))
+
+
 @app.post("/settings/tokens")
 def token_create():
     cfg = config.load()
@@ -290,6 +360,7 @@ def _settings_page(cfg: config.Config, new_token: Optional[dict[str, str]] = Non
     return render_template(
         "settings.html",
         api_tokens=tokens.list_tokens(cfg),
+        password="env" if os.environ.get("WEB_PASSWORD") else "on" if _password() else "off",
         new_token=new_token,
         cfg=cfg,
         source_kinds=sources.KINDS,
