@@ -24,14 +24,14 @@
 {% if password == "on" %}{% call buttons() %}{{ button("Change password…", dialog="password-change") }}{% endcall %}{% endif %}
 {% set to = url_for('password_change') %}
 {% call dialog("password-on", "Require a password", action=to, submit="Turn on") %}
-  {% call group() %}{{ text_row("New password", "new", type="password") }}{{ text_row("Again", "again", type="password") }}{% endcall %}
+  {% call group() %}{{ text_row("New password", "new", type="password") }}{{ text_row("Re-type", "again", type="password") }}{% endcall %}
 {% endcall %}
 {% call dialog("password-off", "Turn off the password", action=to, submit="Turn off") %}
   <input type="hidden" name="require" value="no">
   {% call group() %}{{ text_row("Current password", "current", type="password") }}{% endcall %}
 {% endcall %}
 {% call dialog("password-change", "Change password", action=to, submit="Change") %}
-  {% call group() %}{{ text_row("Current password", "current", type="password") }}{{ text_row("New password", "new", type="password") }}{{ text_row("Again", "again", type="password") }}{% endcall %}
+  {% call group() %}{{ text_row("Current password", "current", type="password") }}{{ text_row("New password", "new", type="password") }}{{ text_row("Re-type", "again", type="password") }}{% endcall %}
 {% endcall %}
 
 {% call group("API tokens", id="api-tokens", footer="A token lets Home Assistant or a script use reframe's JSON API (/api/v1) without your password. It can't open the web UI. Revoke a token you no longer use.") %}

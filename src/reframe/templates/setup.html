@@ -5,10 +5,10 @@
 {% block main %}
 <form method="post">
   <div class="app"><span class="logo"></span>reframe</div>
-  <p class="foot intro">Welcome to reframe! To start, set a password, or continue without one.</p>
+  <p class="foot intro">Welcome to reframe!<br>To start, set a password, or continue without one.</p>
   {% call group(footer="Without a password, anyone on your network can open reframe.") %}
     {{ text_row("Password", "new", type="password", autofocus=True) }}
-    {{ text_row("Again", "again", type="password") }}
+    {{ text_row("Re-type", "again", type="password") }}
   {% endcall %}
   {% call buttons() %}<button class="btn primary">Set password</button><button class="btn" name="none" value="yes">Continue without</button>{% endcall %}
 </form>
